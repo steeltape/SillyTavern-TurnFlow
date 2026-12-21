@@ -1,0 +1,10 @@
+{
+  "display_name": "TurnFlow — AI Group Chat Director",
+  "loading_order": 60,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "style.css",
+  "author": "steeltape",
+  "version": "1.4.0"
+}
