@@ -14,6 +14,7 @@
 - **More hang-up wording is recognised**: "end the phone call", "ended the calls", "the line goes dead", "disconnect the call". Status clauses such as "phone call ended", "hung up" or "off the phone" now read as absent instead of remote.
 - **Replies that hang up on someone else** now end that connection, for example a local character who takes the phone and hangs up on the caller.
 - **Only two people spoke in larger groups.** A reply's header that listed only some people under Present marked everyone else absent. The rest of the queue was then skipped silently, and those people stayed ineligible on later turns. Being left out of Present no longer counts as leaving for someone TurnFlow already tracks as here. They leave when a header or Cast status says so (departed, left, walked out, went home and similar) or the planner reports it with evidence. The first header of a chat is still authoritative.
+- **Group arrivals were ignored.** "Everyone comes to the lab" names nobody, and planner updates required a quote that names each person, so arrivals were rejected and only the people already there could speak. A group-arrival sentence now counts as evidence for each person the planner lists as arriving. Manual overrides still win, and a group mention without an arrival verb changes nothing.
 - **Stale queue entries**: a queued remote speaker whose connection ended earlier in the same round is skipped instead of generated.
 
 ### Unchanged

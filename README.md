@@ -244,19 +244,19 @@ Stop the queue and turn off **Enable for this chat**. Restore your preferred Sil
 
 ## Repository and tests
 
-For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs`, `channels.mjs`, `economy.mjs` and `style.css` together. Include the README, bundled preset and tests. A ZIP alone at the repository root will not work with the extension installer.
+For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs`, `channels.mjs`, `economy.mjs` and `style.css` together. Include the README, bundled preset and the `tests` folder. A ZIP alone at the repository root will not work with the extension installer.
 
 Run the following from the project folder with Node.js 24 (the Economy test uses module hooks).
 
 ```sh
-node core.test.mjs
-node npc.test.mjs
-node participation.test.mjs
-node mobile.test.mjs
-node economy.test.mjs
-node channels.test.mjs
-node diagnostic.test.mjs
-node remote.test.mjs
+node tests/core.test.mjs
+node tests/npc.test.mjs
+node tests/participation.test.mjs
+node tests/mobile.test.mjs
+node tests/economy.test.mjs
+node tests/channels.test.mjs
+node tests/diagnostic.test.mjs
+node tests/remote.test.mjs
 ```
 
 Tests exercise attendance, speaker identity, direct contact, NPC discovery, participation, reply targets and a simulated mobile viewport. Before publishing, repeat the first conversation with a connected model and open the panel on a physical phone.
