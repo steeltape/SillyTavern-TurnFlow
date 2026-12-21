@@ -6,7 +6,7 @@
 - **Time and date in the compact header.** With **Inject compact cast header** on, the header line is now `[ 🕰️ time | 🗓️ date | 👥 Present | 👤 Cast status ]`. The model continues the clock from the previous header and advances it only as story time passes. Still one line per round, with no extra request.
 
 ### Changed
-- **Characters move the story forward again.** TurnFlow's per-reply instruction told every character "Minimal action" and "Keep action brief". It is injected close to the reply, so it overrode any preset and characters only reacted to the player. It now asks them to keep the story moving through their own actions and decisions, without deciding the player's actions. The planner also no longer leaves the scene silent when your message is an opening, such as an action, waiting, travel or a short reply.
+- **The planner no longer leaves the scene silent** when your message is an opening, such as an action, waiting, travel or a short reply. It picks the character best placed to move things on. The per-reply instruction is unchanged from 1.7.1, so each reply still speaks only as its own character.
 
 ### Fixed
 - **Remote characters stayed active after a call ended.** Saved call and text connections overrode every status line written by a character reply. Only a header inside a user message could end a connection. With **Inject compact cast header** off, the preset's status line, which is always written in replies, could therefore never end a call. A newer Cast status or Remote line (from TurnFlow or the preset) that no longer lists the person as remote now ends the connection. The round in which the call started is protected, so a reply that forgets the caller on the first exchange does not drop a brand-new call.

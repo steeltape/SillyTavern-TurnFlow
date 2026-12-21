@@ -211,5 +211,5 @@ export function replyTarget(state,count,used=0){
  return Math.min(target||260,share);
 }
 export function lengthRule(words){
- return (words>0?'Aim for up to '+words+' words of prose, using less for a simple reaction.':'Adapt length to the scene. A brief answer or joke can be one line. For a confession, explanation, argument, story or major decision, allow several paragraphs of dialogue, roughly 80–250 words when warranted. No need to fill a quota.')+' Keep the story moving through your own actions and decisions, not only replies to the player. Never decide the player\'s actions, words or feelings. Finish the thought and stop before another speaker answers.';
+ return (words>0?'Aim for up to '+words+' words of prose, using less for a simple reaction.':'Adapt length to the scene. A brief answer or joke can be one line. For a confession, explanation, argument, story or major decision, allow several paragraphs of dialogue, roughly 80–250 words when warranted. No need to fill a quota.')+' Keep action brief. Finish the thought and stop before another speaker answers.';
 }
