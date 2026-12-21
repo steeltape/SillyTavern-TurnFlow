@@ -131,3 +131,25 @@ for(const economy of [false,true]){
  assert.ok(notes.every(n=>!n.includes('compact cast line')&&!n.includes('header override')));
 }
 console.log('Per-chat compact header on and off passed for both planning modes.');
+// Exercise the actual chat-bar click, including the review-only exception.
+reset(true);
+const quickPanel=document.body.children[0];
+if(quickPanel.open)quickPanel.children[0].children[1].events.click();
+assert.ok(quickPanel.hidden);
+const quickRun=bar.children[2].events.click();
+assert.equal(bar.children[2].textContent,'Stop queue');
+assert.ok(quickPanel.hidden);
+await quickRun;
+assert.deepEqual(calls,['plan','Aria','Ben']);
+assert.ok(quickPanel.hidden);
+reset(true);
+c.chatMetadata.sceneDirectorV1.mode='review';
+const reviewed=bar.children[2].events.click();
+assert.ok(quickPanel.hidden);
+for(let i=0;i<100&&!quickPanel.open;i++)await new Promise(r=>setTimeout(r,10));
+assert.ok(quickPanel.open);
+assert.deepEqual(calls,['plan']);
+bar.children[2].events.click();
+await reviewed;
+assert.deepEqual(calls,['plan']);
+console.log('Chat-bar quick run and review approval passed.');

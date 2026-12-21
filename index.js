@@ -111,10 +111,10 @@ function render(){
  bar.replaceChildren();
  const open=btn('TurnFlow',()=>{panelOpen=!panelOpen;render();},'sd-bar-title');open.setAttribute('aria-expanded',String(panelOpen));
  const lastIdx=latestUser(s.chat);const replied=lastIdx<0?0:new Set(s.chat.slice(lastIdx+1).filter(m=>!m.is_user&&!m.is_system&&String(m.mes??'').trim()).map(m=>answeredId(m,a.roster)||m.name).filter(Boolean)).size;
- const status=el('span',st.enabled?(running?v.phase:'On · '+eligible(a.roster).length+' eligible'+(replied?' · '+replied+' replied':'')):'Off','sd-bar-status');
+ const status=el('span',running?v.phase:st.enabled?'On · '+eligible(a.roster).length+' eligible'+(replied?' · '+replied+' replied':''):'Off','sd-bar-status');
  bar.append(open,status,btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
  root.replaceChildren();
- const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.7.0','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
+ const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.7.1','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
  const sub=el('div',undefined,'sd-top');const toggle=el('input');toggle.type='checkbox';toggle.checked=st.enabled;toggle.disabled=!!running;
  toggle.addEventListener('change',()=>change(s,x=>x.enabled=toggle.checked));sub.append(field('Enable for this chat',toggle),el('span',st.enabled?'Enabled':'Paused','sd-pill '+(st.enabled?'sd-on':'')));root.append(sub);
  if(blocked){const warn=el('div',blocked+' Disable other directors and native Auto-mode before testing.','sd-warning');root.append(warn);}
@@ -221,7 +221,7 @@ function render(){
 
 }
 function latestUser(chat){for(let i=chat.length-1;i>=0;i--)if(chat[i]?.is_user&&!chat[i]?.is_system)return i;return -1;}
-function manualRun(){const s=session();if(!s)return;const idx=latestUser(s.chat);if(idx<0){toast('Send a user message first.');return;}panelOpen=true;runTurn(s,idx,true);}
+function manualRun(){const s=session();if(!s)return;const idx=latestUser(s.chat);if(idx<0){toast('Send a user message first.');return;}return runTurn(s,idx,true);}
 async function readActiveLore(s,index){
  const world=await import('/scripts/world-info.js');
  const names=bookNames(world,s.c,s.group);
@@ -499,7 +499,7 @@ async function runTurn(s,index,manual=false,forced=null){
    }
   }
   update('Waiting for you');
- }catch(e){update(run.cancelled?'Stopped':'Stopped — check error',{error:run.cancelled?'':String(e.message??e)});}
+ }catch(e){if(manual&&!panelOpen&&!run.cancelled&&session()?.key===s.key)toast('Turn stopped. Open TurnFlow for details.');update(run.cancelled?'Stopped':'Stopped — check error',{error:run.cancelled?'':String(e.message??e)});}
  finally{previewResolver=null;activeRun=null;render();}
 }
 function onSent(id){

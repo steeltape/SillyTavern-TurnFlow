@@ -1,6 +1,6 @@
 # TurnFlow — AI Group Chat Director
 
-**SillyTavern extension by steeltape · v1.7.0 · Formerly Scene Director**
+**SillyTavern extension by steeltape · v1.7.1 · Formerly Scene Director**
 
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
 
@@ -87,7 +87,7 @@ TurnFlow leaves saved presets and existing messages unchanged. Injection adds pr
 6. Inspect **Response queue**. Use the arrows to change the order, remove a speaker or use **Add eligible speaker**. Select **Run selected speakers**. Expect separate messages under each chosen name. **Cancel** discards the pending queue.
 7. Switch to **Automatic** when you want the AI to run the queue without approval. Send another message addressing only one character and watch how the selection changes.
 
-You can pause automatic turns and still use **Run last turn** manually. Opening the panel alone does not request a reply.
+In Automatic mode, **Run last turn** runs directly from the chat bar without opening settings. Watch progress there or press **Stop queue**. In Review before replies, the panel opens when the speaker list is ready for approval. You can also run a turn manually while automatic turns are paused. Opening the panel alone does not request a reply.
 
 ## Economy Mode
 
