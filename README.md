@@ -6,7 +6,9 @@ TurnFlow uses your connected AI model to decide who has a reason to speak after 
 
 Works in **SillyTavern group chats**. Supports character cards, lorebook characters, occasional NPCs and fictional phone or text conversations.
 
-[Install](#install) · [First conversation](#first-conversation) · [Economy Mode](#economy-mode) · [Turn controls](#turn-controls) · [Scene attendance](#scene-attendance) · [Remote replies](#remote-replies) · [Dynamic NPCs](#dynamic-npcs) · [Writing and length](#writing-and-length) · [Troubleshooting](#troubleshooting)
+> **Required for automatic attendance** — [Set up your active preset](#required-preset-setup) before your first group turn. Copy the prompt into your own preset or select the bundled preset.
+
+[Install](#install) · [Preset setup](#required-preset-setup) · [First conversation](#first-conversation) · [Economy Mode](#economy-mode) · [Turn controls](#turn-controls) · [Scene attendance](#scene-attendance) · [Remote replies](#remote-replies) · [Dynamic NPCs](#dynamic-npcs) · [Writing and length](#writing-and-length) · [Troubleshooting](#troubleshooting)
 
 ## Install
 
@@ -16,14 +18,14 @@ Only install extension code from a source you trust. Back up your chats and pres
 
 ### Updating TurnFlow 1.4
 
-Stop the queue. Update the existing extension in place or replace the old folder with the extracted folder. Reload the page. Your settings carry over. Economy Mode starts off. Import the updated optional preset separately if you used the earlier preset and want fewer repeated headers. Back up custom edits first.
+Stop the queue. Update the existing extension in place or replace the old folder with the extracted folder. Reload the page. Your settings carry over. Economy Mode starts off. Check the [required prompt](#required-preset-setup) for the Economy Mode header rule if upgrading an older preset. Back up custom edits first.
 
 ### Upgrading from Scene Director
 
 1. Stop any running queue. Move the old Scene Director folder **outside** SillyTavern's extension directories or uninstall the old extension. Check both personal and shared installations.
 2. Install TurnFlow using one method below. Never run both copies together.
 3. Reload SillyTavern and reopen the same group **and chat**. TurnFlow reads the original chat metadata and NPC defaults. Check attendance overrides, reply length and the enable switch. An existing chat may still use Medium even though new chats use Adaptive.
-4. Keep your existing preset or import the optional preset separately. The extension does not replace your preset.
+4. Complete [Required preset setup](#required-preset-setup) for automatic scene attendance.
 
 ### From a Git repository
 
@@ -43,7 +45,49 @@ Replace `<user-handle>` with the actual account folder, often `default-user`. Fo
 
 3. Refresh SillyTavern and check the extension list. If necessary, restart the server and reload the browser. For future ZIP updates, replace the installed folder with the new one.
 
+## Required preset setup
+
+**For automatic scene attendance, your active preset must tell the AI to include both `Present:` and `Cast status:` in its replies.** Installing TurnFlow does not add these instructions to your preset. Choose one of the two methods below.
+
+### A. Keep your own preset
+
+1. Back up your preset. Open the preset you actually use for group replies.
+2. Paste the entire block below into the **Main Prompt** or a separate enabled system prompt that runs on every group reply. If you already have a scene header, merge these rules into it so you get only one header.
+3. Check your group nudge and post-history instructions for conflicting rules such as “output dialogue only,” “show time and date only,” or “write every character’s reply.” Remove those conflicts, save your changes and keep the edited preset selected.
+
+```text
+Write only for {{char}}. Never write another character’s reply or decide what {{user}} says, thinks or does. Keep actions brief and stop after your own turn.
+
+Start each new reply with one plain-text scene header. Replace the placeholders with current story facts. Preserve the exact English labels Present: and Cast status: and the pipe separators, even when the dialogue is in another language.
+
+[ time | date | phase | weather | location | Present: names | Cast status: exceptions ]
+
+List everyone physically here under Present, including the player if present. Use exact names separated by commas. Keep quiet people present. Do not add someone just because their name was mentioned.
+
+Under Cast status, use a name and state for each exception. Separate entries with semicolons. Use remote by phone or remote by text only for active connections. Keep remote people out of Present. Use idle for someone temporarily unavailable, entering for an arrival in progress, leaving during departure and absent once gone. If there are no exceptions, write Cast status: all present.
+
+Keep established facts until the scene changes. Never invent an arrival or call. Do not repeat the header when continuing a truncated message. When a TurnFlow header override is active, omit an unchanged header after the first one this round. If the scene changes, include the full updated header.
+```
+
+### B. Use the included preset
+
+The bundled [TurnFlow - Adaptive.json](TurnFlow%20-%20Adaptive.json) contains the required instructions. Back up your current preset, import the JSON through the Chat Completion preset controls and select it. Skip the copy-and-paste step above. Check that its 16,384-token context and 1,200 response tokens fit your model.
+
+### Check your setup
+
+After your [first conversation](#first-conversation), check the first card reply for a header like this example. Substitute your own character names.
+
+```text
+[ 8:15 PM | Mon, Jun 8, 2026 | Night | Clear | Guild hall | Present: Rowan, Nora, Sage | Cast status: Finn remote by phone; Ada absent ]
+```
+
+Open **TurnFlow → Scene attendance** and look for **Synced from latest Present / Cast status header**. Confirm the names and states match. A clock and date alone cannot tell TurnFlow who is there. If you switch presets, make sure the new one includes these instructions too.
+
+**Manual alternative** — If you prefer to play without a visible header, set attendance yourself. Unmuted members initially count as present. Manual overrides persist until you switch them back to Auto.
+
 ## First conversation
+
+Complete [Required preset setup](#required-preset-setup) first if you want TurnFlow to track the cast automatically.
 
 1. Create or open a group with at least two unmuted cards. For this example, use Nora and Sage or substitute your own names.
 2. In group settings, set **Reply Order → Manual** and **Group Generation Handling Mode → Swap Character Cards**. Turn off native **Auto-mode** and other automatic speaker tools such as Vocalia. TurnFlow handles the order.
@@ -154,19 +198,6 @@ For a fast group exchange, enable **Share 260 words per round**. TurnFlow splits
 
 **Response tokens** limit how much the model can generate. Increasing that ceiling can help a cut-off reply finish. It does not force longer dialogue. **Context size** controls how much history and prompt material can fit. Leave room for the header, dialogue and any reasoning your provider counts toward the output limit.
 
-### Optional Chat Completion preset
-
-Back up your current preset. In SillyTavern's Chat Completion preset controls, import [TurnFlow - Adaptive.json](TurnFlow%20-%20Adaptive.json), select it and check your model settings. The file requests a 16,384-token context and 1,200 response tokens. Adjust both to your provider's limits. It requests a compact seven-field header on each new card reply by default and leaves character identity to cards and personas.
-
-To keep your own preset, remove conflicting multi-speaker scripts and routing tags. Add this to your group instructions if you want header tracking.
-
-```text
-Begin each new reply with one compact header using the established scene facts.
-[ time | date | phase | weather | location | Present: names | Cast status: exceptions ]
-List physically present people under Present. Record remote, idle, entering, leaving or absent people under Cast status. Update only when the scene changes.
-Write only for {{char}}. Favor dialogue, keep actions brief and leave {{user}}'s choices to the player. Finish the current thought and stop before another person replies.
-```
-
 ## Requests and privacy
 
 In standard mode a typical automatic turn can use one NPC discovery request, one planning request, one generation per selected speaker and one optional follow-up check plus any additional replies. For example, discovery, planning, two replies and a follow-up check with no further speakers total five requests. Review mode still spends requests on discovery and planning before you approve replies.
@@ -183,7 +214,7 @@ TurnFlow uses SillyTavern's configured model connection. Recent messages, card d
 | Nothing happens after sending | Check the enable switch, API connection, Manual reply order and Swap Character Cards. Open Response queue for warnings. In Review mode, confirm the queue. |
 | Only one or two people speak | Check mute, attendance and the speaker limit. Try Lively for more reactions or Review for a specific lineup. Run last turn skips prior speakers. |
 | A character speaks under another name | Stop the queue, remove the wrong message and check card names, group membership, generation mode and competing extensions. Remove prompts that tell one card to write every role. |
-| Header missing or stale | Check the selected preset and group nudge. Correct the latest header or use a manual attendance override. Clear the override when automatic tracking should resume. |
+| Header missing or stale | Check the [required prompt](#required-preset-setup), selected preset and group nudge. Correct the latest header or use a manual attendance override. Clear the override when automatic tracking should resume. |
 | Remote speaker missing | Name the recipient directly. Check that the card is in the group or the NPC has been discovered. Check overrides and use Remote reply if available. |
 | NPC missing or duplicated | Check enabled books, entry keywords, aliases and NPC switches. Try the exact profile name. Mark obsolete NPCs absent and forget them. |
 | Reply ends halfway | Check output tokens, stopping strings and provider limits. Continue or regenerate the affected card reply in SillyTavern. Run last turn will skip a nonempty reply. |
@@ -198,7 +229,7 @@ Stop the queue and turn off **Enable for this chat**. Restore your preferred Sil
 
 ## Repository and tests
 
-For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs`, `economy.mjs` and `style.css` together. Include the README, optional preset and tests. A ZIP alone at the repository root will not work with the extension installer.
+For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs`, `economy.mjs` and `style.css` together. Include the README, bundled preset and tests. A ZIP alone at the repository root will not work with the extension installer.
 
 Run the following from the project folder with Node.js 24 (the Economy test uses module hooks).
 
