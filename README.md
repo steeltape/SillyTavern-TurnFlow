@@ -14,33 +14,6 @@ Works in **SillyTavern group chats**. Supports character cards, lorebook charact
 
 **One connection is enough.** TurnFlow uses your current model for planning and dialogue by default in both Standard and Economy Mode. Planning is a separate AI request and can use credits on the same connection. Calls and texts are fictional events inside your chat.
 
-### Updating from 1.6.1
-
-Replace the extension folder, reload SillyTavern and reopen your group chat. The new switch starts on in existing and new chats. If you already added the old README prompt or use the bundled Adaptive preset, turn it off in that chat to keep your original layout.
-
-### Updating from 1.6.0
-
-Replace the extension folder and reload. Your preset and chat settings stay the same. The planner and reaction check no longer request written explanations. The queue shows speaker progress and warnings.
-
-### Updating from 1.5
-
-Stop the queue, update the existing extension or replace its folder and reload SillyTavern. Keep your existing 1.5 preset and chat settings. The new communication logic runs in the existing planner. If you previously chose a separate planning profile, that choice stays active in Economy Mode. To use one connection, choose **TurnFlow → Turn settings → Planning profile → Current model**. The picker appears in Economy Mode when saved profiles exist or a previous selection needs attention.
-
-Use a SillyTavern build that supports group chats, third-party UI extensions and the `generateRaw` API. Connect a model that can follow instructions and return JSON for planning. TurnFlow uses your existing connection. No separate API key, build step or server plugin is required.
-
-Only install extension code from a source you trust. Back up your chats and presets before upgrading.
-
-### Updating TurnFlow 1.4
-
-Stop the queue. Update the existing extension in place or replace the old folder with the extracted folder. Reload the page. Your settings carry over. Economy Mode starts off. Review the [compact cast header](#compact-cast-header) setting. Back up custom edits first.
-
-### Upgrading from Scene Director
-
-1. Stop any running queue. Move the old Scene Director folder **outside** SillyTavern's extension directories or uninstall the old extension. Check both personal and shared installations.
-2. Install TurnFlow using one method below. Never run both copies together.
-3. Reload SillyTavern and reopen the same group **and chat**. TurnFlow reads the original chat metadata and NPC defaults. Check attendance overrides, reply length and the enable switch. An existing chat may still use Medium even though new chats use Adaptive.
-4. Review [Compact cast header](#compact-cast-header).
-
 ### From a Git repository
 
 If the download page provides a Git repository, open **Extensions → Install extension**, paste the repository's clone URL and install. Reload the page. Use the repository URL itself, not a release ZIP or a link to a file.
