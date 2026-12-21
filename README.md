@@ -2,7 +2,8 @@
 
 **SillyTavern extension by steeltape · v1.4.0 · Formerly Scene Director**
 
-<img width="1005" height="901" alt="Screenshot 2026-12-21 145227" src="https://github.com/user-attachments/assets/de5f086e-b0fd-438a-b1a2-e845b0111f1b" />
+<img width="1081" height="914" alt="Screenshot 2026-12-21 145425" src="https://github.com/user-attachments/assets/dc8543b7-b350-4f10-9145-483e909e38a7" />
+
 
 
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
