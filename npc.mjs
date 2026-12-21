@@ -63,7 +63,7 @@ export function validateDiscovery(raw,{roster,lore,settings,evidence,latest,user
   if(!basicName(name)||seen.has(norm(name))||!STATES.includes(status)||!quote||quote.length<5||!evidence.includes(quote))continue;
   if(intro){if(!settings.minorNPCs||!settings.introductions||x.source!=='minor'||status!=='entering'||!latest.includes(quote))continue;}
   else if(!match(quote,name)&&!match(quote,name.split(' ').slice(-1)[0])&&!match(quote,name.split(' ')[0]))continue;
-  if(status==='remote'&&!/\b(call|phone|text|message|radio|intercom|whatsapp|video|remote)\b/i.test(quote)&&!/(called|calling|texted|messaged)/i.test(quote))continue;
+  if(status==='remote'&&!/\b(call|phone|text|message|radio|intercom|whatsapp|video|remote|speakerphone|facetime|dial|ring|rang|dm)\b/i.test(quote)&&!/(called|calling|texted|messaged|dialed|dialing|ringing|whatsapped)/i.test(quote))continue;
   if(status==='absent')continue;
   let selected;
   if(x.source==='lore'&&settings.loreNPCs){

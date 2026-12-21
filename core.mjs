@@ -48,7 +48,7 @@ export function contactTargets(text,roster){
  const names=aliases.map(esc).join('|');if(!names)return matches;
  const completed=/\b(?:make|made|place|placed|start|started|connect|connected|answer|answered|pick up|picked up)\s+(?:(?:the|a|my|his|her)\s+)?(?:phone\s+)?(?:call|phone)\b|\b(?:on|over|through)\s+(?:the\s+)?(?:phone|speakerphone|video call)\b|\b(?:call|phone)\s+(?:goes|went)\s+through\b/i.test(text);
  const push=(name,channel,index)=>{const id=resolve(name);if(id&&!matches.some(m=>m.id===id))matches.push({id,channel,index});};
- const rx=new RegExp('\\b(call(?:s|ed|ing)?|phon(?:e|es|ed|ing)|dial(?:s|ed|ing)?|ring(?:s|ing)?|rang|text(?:s|ed|ing)?|messag(?:e|es|ed|ing)|WhatsApp(?:s|ed|ing)?)\\s+(?:(?:to|up)\\s+)?('+names+')(?=$|[^\\p{L}\\p{N}_])','giu');
+ const rx=new RegExp('\\b(call(?:s|ed|ing)?|phon(?:e|es|ed|ing)|dial(?:s|ed|ing)?|ring(?:s|ing)?|rang|text(?:s|ed|ing)?|messag(?:e|es|ed|ing)|WhatsApp(?:s|ed|ing)?)\\s+(?:(?:to|up)\\s+)?(?:the\\s+)?('+names+')(?=$|[^\\p{L}\\p{N}_])','giu');
  for(const m of text.matchAll(rx)){
   const prefix=text.slice(Math.max(0,m.index-70),m.index);
   const future=/\b(?:gonna|going to|will|should|might|could|want to|plan to|about to|need to|won't|don.t|didn.t|not|never)\s*$/i.test(prefix);

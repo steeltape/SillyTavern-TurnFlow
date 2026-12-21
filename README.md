@@ -1,6 +1,6 @@
 # TurnFlow — AI Group Chat Director
 
-**SillyTavern extension by steeltape · v1.5.0 · Formerly Scene Director**
+**SillyTavern extension by steeltape · v1.6.0 · Formerly Scene Director**
 
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
 
@@ -11,6 +11,12 @@ Works in **SillyTavern group chats**. Supports character cards, lorebook charact
 [Install](#install) · [Preset setup](#required-preset-setup) · [First conversation](#first-conversation) · [Economy Mode](#economy-mode) · [Turn controls](#turn-controls) · [Scene attendance](#scene-attendance) · [Remote replies](#remote-replies) · [Dynamic NPCs](#dynamic-npcs) · [Writing and length](#writing-and-length) · [Troubleshooting](#troubleshooting)
 
 ## Install
+
+**One connection is enough.** TurnFlow uses your current model for planning and dialogue by default in both Standard and Economy Mode. Planning is a separate AI request and can use credits on the same connection. Calls and texts are fictional events inside your chat.
+
+### Updating from 1.5
+
+Stop the queue, update the existing extension or replace its folder and reload SillyTavern. Keep your existing 1.5 preset and chat settings. The new communication logic runs in the existing planner. If you previously chose a separate planning profile, that choice stays active in Economy Mode. To use one connection, choose **TurnFlow → Turn settings → Planning profile → Current model**. The picker appears in Economy Mode when saved profiles exist or a previous selection needs attention.
 
 Use a SillyTavern build that supports group chats, third-party UI extensions and the `generateRaw` API. Connect a model that can follow instructions and return JSON for planning. TurnFlow uses your existing connection. No separate API key, build step or server plugin is required.
 
@@ -104,14 +110,14 @@ You can pause automatic turns and still use **Run last turn** manually. Opening 
 
 ## Economy Mode
 
-Open **TurnFlow → Turn settings → Economy Mode** in each group chat where you want to use it. Leave **Planning profile** on **Current model** for the simplest setup. You can keep both NPC sources enabled. Turn the switch off to restore standard planning.
+Open **TurnFlow → Turn settings → Economy Mode** in each group chat where you want to use it. Leave **Planning profile** on **Current model** if the picker is visible. No setup is needed when it is hidden. You can keep both NPC sources enabled. Turn the switch off to restore standard planning.
 
 - **One planning request** can discover new NPCs and select speakers together. Saved NPC profiles are reused in this chat. The planner sees shorter excerpts for known lore entries. It can miss details in long entries. Review the queue when trying a smaller model.
 - **Selective reactions** apply in Automatic mode with Natural or Lively and follow-ups enabled. The extra check runs only if an eligible speaker remains, the limit allows it and someone names a remaining speaker or asks a recognized group question such as “Anyone else coming?” A mention can trigger a check without producing a reply. Subtle cues or group questions outside English may be missed. Initial speaker selection still considers spontaneous reactions.
-- **Fewer headers** means planning copies omit repeated scene headings. When the first header is present, TurnFlow asks later speakers to skip unchanged headers during that round. A change of location, time or attendance can still warrant an update. This depends on model compliance. Saved messages are never rewritten. Use the bundled 1.5 preset or add “When a TurnFlow header override is active, omit an unchanged header” to your own header rules.
+- **Fewer headers** means planning copies omit repeated scene headings. When the first header is present, TurnFlow asks later speakers to skip unchanged headers during that round. A change of location, time or attendance can still warrant an update. This depends on model compliance. Saved messages are never rewritten. Use the bundled preset or add “When a TurnFlow header override is active, omit an unchanged header” to your own header rules.
 - **Optional lower-cost planner** uses a saved SillyTavern Connection Manager profile. Choose a profile with a model that can return JSON. The profile handles the combined plan and any follow-up check. Cards and virtual NPCs still use your current model. Profile selection is saved per chat in extension settings. Choose only a provider you trust with recent chat, character details and relevant lore. TurnFlow does not compare prices or change your active connection.
 
-If the picker has no profiles, save a compatible profile and reopen the panel. If the planning service is missing, the profile is unavailable or JSON fails, select **Current model** and run the last turn. There is no automatic paid planning retry. A recognized direct call can still get a dialogue reply. Use standard mode if a model struggles with combined JSON.
+Only save another profile if you want a different planning model. If the planning service is missing, the profile is unavailable or JSON fails, select **Current model** and run the last turn. There is no automatic paid planning retry. A recognized direct call can still get a dialogue reply. Use standard mode if a model struggles with combined JSON.
 
 ### Example request counts
 
@@ -166,15 +172,26 @@ Here Rowan is the player. Ada is asleep in the room. Finn can speak over the pho
 
 ## Remote replies
 
-Write the action and recipient clearly. Direct contact detection works best with explicit English wording.
+**Write the call or message in your chat.** TurnFlow uses the existing speaker plan to interpret contact, including indirect references when recent context identifies the person. No extra model request is dedicated to detection. Each reply still uses its own generation and normal follow-up rules apply.
 
-> I call Finn. “Are you still at the station?”
+| Try writing | Intended behavior |
+| --- | --- |
+| I call Finn. “Are you awake?” | Finn gets priority for a phone reply. |
+| Finn calls me. | The call can ring. You decide whether to answer. |
+| I pick up. “Hello?” | Finn can speak on the call. |
+| I put him on speaker. | People in the room can react to shared audio. |
+| I take him off speakerphone. | The call continues privately. |
+| I hang up. | End the call. Other ongoing text conversations can remain active. |
+| I video call Nora. | Nora can reply over video from her own location. |
+| I send Nora a picture on WhatsApp. | The model can write Nora’s text reply. Describe the picture in the chat. |
+| I text the receptionist for my room number. | An established or newly discovered minor NPC can respond without a card. |
+| I close the chat. | End the text exchange. Name the person if more than one conversation is open. |
 
-> I text Nora. “We're outside. Can you open the gate?”
+TurnFlow remembers active connections in that group chat. Check **Active calls and messages** to see ringing, shared or private status. Use **End** to correct an outdated connection. A private channel gives the model instructions about what characters can perceive. It does not hide messages in the chat or remove them from model context.
 
-A detected contact gets priority. When the call ends, say so and update the header. A second person at the other end needs a reason to join, such as taking the phone.
+The planner can propose an incoming contact when the story gives an offstage character a reason to reach out, such as a promised update. This happens on a user turn. It does not run in the background or contact real phone numbers, apps or people. For cardless characters enable the appropriate NPC source. Discovery still needs enough evidence to identify the person.
 
-For a missed call, open **Remote reply** after sending your message. Select an unanswered card or discovered NPC and tap **Phone reply** or **Text reply**. This requests one reply directly, even beyond the normal speaker limit. Muted characters and manual Idle or Absent overrides block selection. These are fictional chat messages. TurnFlow does not contact real people.
+The model may misread pronouns, timing or who can hear a conversation. Direct English wording with an exact name works best. Avoid contradictory manual attendance overrides. When a call is missed, **Remote reply** lets you request **Phone reply**, **Text reply** or **Video reply** for an unanswered, unmuted character. This manual request can exceed the normal speaker limit. Set attendance to Auto or Remote first.
 
 ## Dynamic NPCs
 
@@ -229,7 +246,7 @@ Stop the queue and turn off **Enable for this chat**. Restore your preferred Sil
 
 ## Repository and tests
 
-For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs`, `economy.mjs` and `style.css` together. Include the README, bundled preset and tests. A ZIP alone at the repository root will not work with the extension installer.
+For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs`, `channels.mjs`, `economy.mjs` and `style.css` together. Include the README, bundled preset and tests. A ZIP alone at the repository root will not work with the extension installer.
 
 Run the following from the project folder with Node.js 24 (the Economy test uses module hooks).
 
@@ -239,6 +256,7 @@ node npc.test.mjs
 node participation.test.mjs
 node mobile.test.mjs
 node economy.test.mjs
+node channels.test.mjs
 ```
 
 Tests exercise attendance, speaker identity, direct contact, NPC discovery, participation, reply targets and a simulated mobile viewport. Before publishing, repeat the first conversation with a connected model and open the panel on a physical phone.
