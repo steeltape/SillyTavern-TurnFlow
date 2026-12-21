@@ -1,3 +1,4 @@
+import {combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan} from './economy.mjs';
 import {lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,contactTargets,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
 import {NPC_LIMIT,bookNames,loreEntries,mergeRoster,discoveryPrompt,validateDiscovery,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
 const KEY='sceneDirectorV1', INJECTION='turnflow-speaker';
@@ -101,7 +102,7 @@ function render(){
  const status=el('span',st.enabled?(running?v.phase:'On · '+eligible(a.roster).length+' eligible'+(replied?' · '+replied+' replied':'')):'Off','sd-bar-status');
  bar.append(open,status,btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
  root.replaceChildren();
- const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.4.0','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
+ const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.5.0','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
  const sub=el('div',undefined,'sd-top');const toggle=el('input');toggle.type='checkbox';toggle.checked=st.enabled;toggle.disabled=!!running;
  toggle.addEventListener('change',()=>change(s,x=>x.enabled=toggle.checked));sub.append(field('Enable for this chat',toggle),el('span',st.enabled?'Enabled':'Paused','sd-pill '+(st.enabled?'sd-on':'')));root.append(sub);
  if(blocked){const warn=el('div',blocked+' Disable other directors and native Auto-mode before testing.','sd-warning');root.append(warn);}
@@ -119,6 +120,20 @@ function render(){
  controls.append(field('Conversation participation',participation),option('Check for follow-up reactions', 'reactionCheck'));
  controls.append(el('p',st.participation==='reserved'?'Mostly direct respondents; fewer unsolicited reactions.':st.participation==='lively'?'More natural interjections and group banter, never a fixed quota.':'Direct answers plus spontaneous, personality-driven reactions.','sd-note'));
  controls.append(el('p','Follow-up check: one optional extra AI request after the first replies in Automatic mode (Natural or Lively).','sd-note'));
+ controls.append(option('Economy Mode','economy'));
+ if(st.economy){
+  controls.append(el('p','One plan includes NPC discovery. Follow-ups only for named speakers or group questions. Reuse the first header when the scene stays the same.','sd-note'));
+  const id=plannerId(s.c,s.key), available=profiles(s.c);
+  const choices=[['','Current model'],...available.map(p=>[p.id,p.name])];
+  if(id&&!available.some(p=>p.id===id))choices.push([id,'Unavailable profile']);
+  const picker=select(choices,id,value=>{
+   if(activeRun||session()?.key!==s.key)return;
+   (s.c.extensionSettings.turnFlowPlanners??={})[profileKey(s.key)]=value;
+   s.c.saveSettingsDebounced?.();render();
+  });
+  picker.disabled=!!running||(!id&&!available.length);
+  controls.append(field('Planning profile',picker),el('p',available.length||id?'Only planning and follow-ups use this connection. Its provider receives recent chat, cast and lore. Dialogue uses your current model.':'Save a Connection Manager profile to use another model for planning.','sd-note'));
+ }
  const npcControls=el('div',undefined,'sd-controls');
  npcControls.append(option('Lorebook characters', 'loreNPCs'),option('Cardless minor NPCs','minorNPCs'),option('Contextual NPC entrances','introductions'));
  root.append(controls,title('Dynamic NPCs'),npcControls,el('p','Discovers NPCs from active lore and scene context. New incidental characters are optional, never a fixed cast list.','sd-note'));
@@ -210,7 +225,7 @@ async function discoverNpcs(run,s,state,index){
   catch(e){console.warn('[TurnFlow] Lore discovery unavailable',e);run.loreWarning='Active lore could not be read; minor NPCs still available.';}
  }
  checkRun(run);run.lore=lore;
- if(state.npcs.length>=NPC_LIMIT)return [];
+ if(state.economy||state.npcs.length>=NPC_LIMIT)return [];
  const a=currentAttendance(s,state);
  const prompt=discoveryPrompt({chat:s.chat,roster:a.roster,lore,settings:state,userName:s.c.name1??'',userIndex:index});
  const raw=await s.c.generateRaw({systemPrompt:prompt.systemPrompt,prompt:prompt.prompt,responseLength:700,trimNames:false});
@@ -218,7 +233,7 @@ async function discoverNpcs(run,s,state,index){
  return validateDiscovery(raw,{...prompt,roster:a.roster,lore,settings:state,userName:s.c.name1??'',prior:state.npcs});
 }
 async function triggerVirtual(run,live,npc,current,words,contact){
- const result=npcReplyPrompt({npc,chat:live.chat,roster:current.roster,words,contact,userName:live.c.name1??'Player',lore:run.lore??[]});
+ const result=npcReplyPrompt({npc,override:headerRule(live.chat,run.userIndex,run.economy),chat:live.chat,roster:current.roster,words,contact,userName:live.c.name1??'Player',lore:run.lore??[]});
  const native=await import('/script.js');
  const add=live.c.addOneMessage??native.addOneMessage;
  const persist=native.saveChatConditional??live.c.saveMetadata;
@@ -281,7 +296,7 @@ async function triggerSpeaker(run,id,words){
  const before=live.chat.length;
  console.debug('[TurnFlow] Forced card:',target.name,'characterId:',target.characterId,'avatar:',target.id);
  // The card itself owns identity. Do not force a different name in the model prompt.
- if(inject)inject(INJECTION,'Portray only the currently active character card, {{char}}. Never impersonate another NPC or the user. '+lengthRule(words)+' Minimal action and no unnecessary internal monologue. No routing tags, speaker labels or extra character responses. Follow the story and active character card. End after your own turn. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If writing a scene header, reflect this roster and explicitly established changes. If remote, participate only via the active remote channel. '+(contact?'The user explicitly contacted this character via '+contact.channel+'. This is the recipient’s own reply, not an in-room character speaking for them. Respond in character through '+(contact.channel==='message'?'the message exchange':'the call')+'; start or answer the connection naturally, or decline if appropriate. Do not move the character into the local scene. Use Cast status: '+target.name+' remote '+(contact.channel==='message'?'by message':'by phone')+' when the connection is active. Preserve the full seven-field scene header and keep the physical Present list accurate.':''),1,0,false,0);
+ if(inject)inject(INJECTION,'Portray only the currently active character card, {{char}}. Never impersonate another NPC or the user. '+lengthRule(words)+' Minimal action and no unnecessary internal monologue. No routing tags, speaker labels or extra character responses. Follow the story and active character card. End after your own turn. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If writing a scene header, reflect this roster and explicitly established changes. If remote, participate only via the active remote channel. '+(contact?'The user explicitly contacted this character via '+contact.channel+'. This is the recipient’s own reply, not an in-room character speaking for them. Respond in character through '+(contact.channel==='message'?'the message exchange':'the call')+'; start or answer the connection naturally, or decline if appropriate. Do not move the character into the local scene. Use Cast status: '+target.name+' remote '+(contact.channel==='message'?'by message':'by phone')+' when the connection is active. Keep the physical Present list accurate.':'')+' '+headerRule(live.chat,run.userIndex,run.economy),1,0,false,0);
  try{
   await generate('normal',{force_chid:target.characterId,automatic_trigger:true});
   const deadline=Date.now()+120000;
@@ -308,46 +323,58 @@ async function runTurn(s,index,manual=false,forced=null){
  // Do not silently append duplicate turns when the user has already received replies.
  const answered=s.chat.slice(index+1).filter(m=>!m.is_user&&!m.is_system&&String(m.mes??'').trim());
  if(answered.length&&!manual)return;
- const run={key:s.key,userIndex:index,cancelled:false,contacts:[]};activeRun=run;
+ const run={economy:st.economy,key:s.key,userIndex:index,cancelled:false,contacts:[]};activeRun=run;
  view={chatKey:s.key,phase:'Planning speakers…',queue:[],completed:[],reason:'',error:''};render();
  try{
   await sleep(250);await waitIdle(run);checkRun(run);
   let live=session();let state=settings(live);let a=currentAttendance(live,state);
-  if(!forced&&(state.loreNPCs||state.minorNPCs)){
-   update('Discovering scene NPCs…');
+  const already=new Set(answered.map(m=>answeredId(m,live.roster)).filter(Boolean));
+  const max=forced?1:state.max>0?Math.max(0,state.max-already.size):0;
+  if(!forced&&state.max>0&&!max){update('Waiting for you',{reason:'Speaker ceiling already reached. Use Remote reply for an extra reply.'});return;}
+  function remember(found){
+   if(!found.length)return;
+   state.npcs=[...state.npcs,...found].slice(0,NPC_LIMIT);
+   state.attendance={...a.states,...Object.fromEntries(found.map(c=>[c.id,c.status]))};
+   state.header=a.header?.signature??'';save(live,state);
+   run.newNpcIds=found.map(c=>c.id);
+   live=session();state=settings(live);a=currentAttendance(live,state);
+  }
+  const discovery=!forced&&(state.loreNPCs||state.minorNPCs);
+  if(discovery){
+   update(state.economy?'Reading scene…':'Discovering scene NPCs…');
    try{
     const found=await discoverNpcs(run,live,state,index);
-    checkRun(run);
-    if(found.length){
-     state.npcs=[...state.npcs,...found].slice(0,NPC_LIMIT);
-     state.attendance={...a.states,...Object.fromEntries(found.map(c=>[c.id,c.status]))};
-     state.header=a.header?.signature??'';save(live,state);
-     run.newNpcIds=found.map(c=>c.id);
-     live=session();state=settings(live);a=currentAttendance(live,state);
-    }
+    checkRun(run);remember(found);
    }catch(e){checkRun(run);run.loreWarning='NPC discovery unavailable: '+String(e.message??e);}
   }
-  const already=new Set(answered.map(m=>answeredId(m,live.roster)).filter(Boolean));
-  const list=a.roster.filter(c=>!already.has(c.id)); // One response per character per user turn.
-  if(!list.length){update('Waiting for you',{reason:'Every available participant has already replied.'});return;}
-  const max=forced?1:state.max>0?Math.max(0,state.max-already.size):0;
-  if(!forced&&state.max>0&&!max){update('Waiting for you',{reason:'Speaker ceiling already reached. Use Remote reply below to explicitly request another phone/text response.'});return;}
-  const explicit=forced?[forced]:contactTargets(live.chat[index]?.mes,list);
-  const contacts=explicit.filter(x=>list.some(c=>c.id===x.id&&!c.muted&&(!c.overridden||eligible([c]).length)));
-  run.contacts=contacts;
-  const initial=prioritizeContacts({queue:[],states:a.states,reason:''},list,a.states,state.overrides,contacts,max);
+  let list,initial;
+  function prepare(){
+   list=a.roster.filter(c=>!already.has(c.id));
+   const explicit=forced?[forced]:contactTargets(live.chat[index]?.mes,list);
+   run.contacts=explicit.filter(x=>list.some(c=>c.id===x.id&&!c.muted&&(!c.overridden||eligible([c]).length)));
+   initial=prioritizeContacts({queue:[],states:a.states,reason:''},list,a.states,state.overrides,run.contacts,max);
+  }
+  prepare();
+  if(!list.length&&!(state.economy&&discovery&&state.npcs.length<NPC_LIMIT)){update('Waiting for you',{reason:'Every available participant has already replied.'});return;}
   let plan;
   if(forced){
    if(!initial.queue.length){update('Waiting for you',{reason:'Selected card is muted, unavailable, or already replied.'});return;}
    plan=initial;
   }else{
-   const planningRoster=effective(list,initial.states,state.overrides);
-   const prompt=makePrompt({roster:planningRoster,chat:live.chat,header:a.header,max,lastUserIndex:index,overrides:state.overrides,participation:state.participation,lore:run.lore??[],allRoster:a.roster});
+   const opts={roster:effective(list,initial.states,state.overrides),chat:live.chat,header:a.header,max,lastUserIndex:index,overrides:state.overrides,participation:state.participation,lore:run.lore??[],allRoster:a.roster};
+   const prompt=state.economy?combinedPlan(opts,state,live.c.name1??''):makePrompt(opts);
+   update(state.economy&&discovery?'Planning speakers and NPCs…':'Planning speakers…');
    try{
-    const raw=await live.c.generateRaw({prompt:prompt.prompt,systemPrompt:prompt.systemPrompt,responseLength:700,trimNames:false});
+    const raw=await requestPlan(live.c,live.key,state,prompt,state.economy&&discovery?1100:700);
     checkRun(run);
+    if(state.economy&&discovery){
+     // Validate the plan before changing saved cast data.
+     parsePlan(raw,list,initial.states,state.overrides,max,prompt.evidenceText);
+     try{remember(prompt.discover(raw));prepare();}
+     catch(e){run.loreWarning='NPC discovery skipped: '+String(e.message??e);}
+    }
     const proposed=parsePlan(raw,list,initial.states,state.overrides,max,prompt.evidenceText);
-    plan=prioritizeContacts(proposed,list,initial.states,state.overrides,contacts,max);
+    plan=prioritizeContacts(proposed,list,initial.states,state.overrides,run.contacts,max);
    }catch(e){
     checkRun(run);
     if(!initial.queue.length)throw e;
@@ -364,7 +391,7 @@ async function runTurn(s,index,manual=false,forced=null){
    if(!proceed)throw Error('Cancelled.');
   }
   const firstCount=view.queue.length;
-  const reserve=allowReactions?Math.min(2,Math.max(0,reactionCandidates(effective(list,plan.states,state.overrides),new Set(),max).limit-firstCount)):0;
+  const reserve=allowReactions&&!state.economy?Math.min(2,Math.max(0,reactionCandidates(effective(list,plan.states,state.overrides),new Set(),max).limit-firstCount)):0;
   const words=replyTarget(state,firstCount+already.size+reserve);
   async function drainQueue(targetWords){
    while(view.queue.length){
@@ -385,11 +412,11 @@ async function runTurn(s,index,manual=false,forced=null){
    const repliedMessages=now.chat.slice(index+1).filter(m=>!m.is_user&&!m.is_system&&String(m.mes??'').trim());
    const doneIds=new Set([...already,...view.completed,...repliedMessages.map(m=>answeredId(m,now.roster)).filter(Boolean)]);
    const candidates=reactionCandidates(attendance.roster,doneIds,state.max);
-   if(candidates.limit>0){
+   if(candidates.limit>0&&(!state.economy||needsReaction(repliedMessages,candidates.roster,attendance.roster))){
     update('Checking spontaneous reactions…');
     try{
-     const reaction=makeReactionPrompt({roster:candidates.roster,allRoster:attendance.roster,chat:now.chat,lastUserIndex:index,max:candidates.limit,participation:state.participation,lore:run.lore??[]});
-     const raw=await now.c.generateRaw({prompt:reaction.prompt,systemPrompt:reaction.systemPrompt,responseLength:450,trimNames:false});
+     const reaction=makeReactionPrompt({roster:candidates.roster,allRoster:attendance.roster,chat:state.economy?compactChat(now.chat):now.chat,lastUserIndex:index,max:candidates.limit,participation:state.participation,lore:run.lore??[]});
+     const raw=await requestPlan(now.c,now.key,state,reaction,450);
      checkRun(run);
      const extra=parsePlan(raw,candidates.roster,attendance.states,current.overrides,candidates.limit,'');
      // Reactions cannot change cast state or select anyone who already spoke.

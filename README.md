@@ -1,24 +1,22 @@
 # TurnFlow — AI Group Chat Director
 
-<img width="1734" height="907" alt="TurnFlow Tavern Group Chat" src="https://github.com/user-attachments/assets/835cd6fb-9d07-449e-930b-86723c31b2a0" />
-
-
-**SillyTavern extension by steeltape · v1.4.0 · Formerly Scene Director**
-
-<img width="1081" height="914" alt="Screenshot 2026-12-21 145425" src="https://github.com/user-attachments/assets/dc8543b7-b350-4f10-9145-483e909e38a7" />
-
+**SillyTavern extension by steeltape · v1.5.0 · Formerly Scene Director**
 
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
 
 Works in **SillyTavern group chats**. Supports character cards, lorebook characters, occasional NPCs and fictional phone or text conversations.
 
-[Install](#install) · [First conversation](#first-conversation) · [Turn controls](#turn-controls) · [Scene attendance](#scene-attendance) · [Remote replies](#remote-replies) · [Dynamic NPCs](#dynamic-npcs) · [Writing and length](#writing-and-length) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [First conversation](#first-conversation) · [Economy Mode](#economy-mode) · [Turn controls](#turn-controls) · [Scene attendance](#scene-attendance) · [Remote replies](#remote-replies) · [Dynamic NPCs](#dynamic-npcs) · [Writing and length](#writing-and-length) · [Troubleshooting](#troubleshooting)
 
 ## Install
 
 Use a SillyTavern build that supports group chats, third-party UI extensions and the `generateRaw` API. Connect a model that can follow instructions and return JSON for planning. TurnFlow uses your existing connection. No separate API key, build step or server plugin is required.
 
 Only install extension code from a source you trust. Back up your chats and presets before upgrading.
+
+### Updating TurnFlow 1.4
+
+Stop the queue. Update the existing extension in place or replace the old folder with the extracted folder. Reload the page. Your settings carry over. Economy Mode starts off. Import the updated optional preset separately if you used the earlier preset and want fewer repeated headers. Back up custom edits first.
 
 ### Upgrading from Scene Director
 
@@ -45,10 +43,6 @@ Replace `<user-handle>` with the actual account folder, often `default-user`. Fo
 
 3. Refresh SillyTavern and check the extension list. If necessary, restart the server and reload the browser. For future ZIP updates, replace the installed folder with the new one.
 
-<img width="439" height="729" alt="Screenshot 2026-12-21 145636" src="https://github.com/user-attachments/assets/e5cec05a-61fd-4b1d-b9c9-b594247cb494" />
-<img width="397" height="576" alt="Screenshot 2026-12-21 145654" src="https://github.com/user-attachments/assets/8491882b-cd93-4f38-946a-5bc1825a2268" />
- 
-
 ## First conversation
 
 1. Create or open a group with at least two unmuted cards. For this example, use Nora and Sage or substitute your own names.
@@ -63,6 +57,31 @@ Replace `<user-handle>` with the actual account folder, often `default-user`. Fo
 7. Switch to **Automatic** when you want the AI to run the queue without approval. Send another message addressing only one character and watch how the selection changes.
 
 You can pause automatic turns and still use **Run last turn** manually. Opening the panel alone does not request a reply.
+
+## Economy Mode
+
+Open **TurnFlow → Turn settings → Economy Mode** in each group chat where you want to use it. Leave **Planning profile** on **Current model** for the simplest setup. You can keep both NPC sources enabled. Turn the switch off to restore standard planning.
+
+- **One planning request** can discover new NPCs and select speakers together. Saved NPC profiles are reused in this chat. The planner sees shorter excerpts for known lore entries. It can miss details in long entries. Review the queue when trying a smaller model.
+- **Selective reactions** apply in Automatic mode with Natural or Lively and follow-ups enabled. The extra check runs only if an eligible speaker remains, the limit allows it and someone names a remaining speaker or asks a recognized group question such as “Anyone else coming?” A mention can trigger a check without producing a reply. Subtle cues or group questions outside English may be missed. Initial speaker selection still considers spontaneous reactions.
+- **Fewer headers** means planning copies omit repeated scene headings. When the first header is present, TurnFlow asks later speakers to skip unchanged headers during that round. A change of location, time or attendance can still warrant an update. This depends on model compliance. Saved messages are never rewritten. Use the bundled 1.5 preset or add “When a TurnFlow header override is active, omit an unchanged header” to your own header rules.
+- **Optional lower-cost planner** uses a saved SillyTavern Connection Manager profile. Choose a profile with a model that can return JSON. The profile handles the combined plan and any follow-up check. Cards and virtual NPCs still use your current model. Profile selection is saved per chat in extension settings. Choose only a provider you trust with recent chat, character details and relevant lore. TurnFlow does not compare prices or change your active connection.
+
+If the picker has no profiles, save a compatible profile and reopen the panel. If the planning service is missing, the profile is unavailable or JSON fails, select **Current model** and run the last turn. There is no automatic paid planning retry. A recognized direct call can still get a dialogue reply. Use standard mode if a model struggles with combined JSON.
+
+### Example request counts
+
+For two replies with NPC discovery enabled and a third eligible listener, these are example model requests from a simulated turn. A follow-up check in this example selects nobody.
+
+| Stage | Standard | Economy, no cue | Economy, cue |
+| --- | ---: | ---: | ---: |
+| Separate NPC discovery | 1 | 0 | 0 |
+| Speaker plan | 1 | 1 | 1 |
+| Two replies | 2 | 2 | 2 |
+| Follow-up check | 1 | 0 | 1 |
+| **Total** | **5** | **3** | **4** |
+
+Every additional speaker costs another generation. Request counts do not predict a fixed credit saving. Input length, generated tokens, caching and provider rates all matter. For a predictable ceiling use a numeric speaker limit and disable follow-up checks.
 
 ## Turn controls
 
@@ -137,7 +156,7 @@ For a fast group exchange, enable **Share 260 words per round**. TurnFlow splits
 
 ### Optional Chat Completion preset
 
-Back up your current preset. In SillyTavern's Chat Completion preset controls, import [TurnFlow - Adaptive.json](TurnFlow%20-%20Adaptive.json), select it and check your model settings. The file requests a 16,384-token context and 1,200 response tokens. Adjust both to your provider's limits. It requests a compact seven-field header on each new card reply and leaves character identity to cards and personas.
+Back up your current preset. In SillyTavern's Chat Completion preset controls, import [TurnFlow - Adaptive.json](TurnFlow%20-%20Adaptive.json), select it and check your model settings. The file requests a 16,384-token context and 1,200 response tokens. Adjust both to your provider's limits. It requests a compact seven-field header on each new card reply by default and leaves character identity to cards and personas.
 
 To keep your own preset, remove conflicting multi-speaker scripts and routing tags. Add this to your group instructions if you want header tracking.
 
@@ -150,9 +169,9 @@ Write only for {{char}}. Favor dialogue, keep actions brief and leave {{user}}'s
 
 ## Requests and privacy
 
-A typical automatic turn can use one NPC discovery request, one planning request, one generation per selected speaker and one optional follow-up check plus any additional replies. For example, discovery, planning, two replies and a follow-up check with no further speakers total five requests. Review mode still spends requests on discovery and planning before you approve replies.
+In standard mode a typical automatic turn can use one NPC discovery request, one planning request, one generation per selected speaker and one optional follow-up check plus any additional replies. For example, discovery, planning, two replies and a follow-up check with no further speakers total five requests. Review mode still spends requests on discovery and planning before you approve replies.
 
-To reduce cost, disable both NPC sources and follow-up checks, then set a small speaker limit. Check your provider's token pricing.
+For fewer calls without Economy Mode, disable both NPC sources and follow-up checks, then set a small speaker limit. Check your provider's token pricing.
 
 TurnFlow uses SillyTavern's configured model connection. Recent messages, card details and relevant lore excerpts can reach that provider. There is no separate TurnFlow account or hosted service. Attendance, overrides, settings and discovered NPC information can persist in chat metadata. Inspect exports before sharing them.
 
@@ -179,15 +198,16 @@ Stop the queue and turn off **Enable for this chat**. Restore your preferred Sil
 
 ## Repository and tests
 
-For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs` and `style.css` together. Include the README, optional preset and tests. A ZIP alone at the repository root will not work with the extension installer.
+For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs`, `economy.mjs` and `style.css` together. Include the README, optional preset and tests. A ZIP alone at the repository root will not work with the extension installer.
 
-Run the following from the project folder with a recent Node.js release such as Node 24.
+Run the following from the project folder with Node.js 24 (the Economy test uses module hooks).
 
 ```sh
 node core.test.mjs
 node npc.test.mjs
 node participation.test.mjs
 node mobile.test.mjs
+node economy.test.mjs
 ```
 
 Tests exercise attendance, speaker identity, direct contact, NPC discovery, participation, reply targets and a simulated mobile viewport. Before publishing, repeat the first conversation with a connected model and open the panel on a physical phone.

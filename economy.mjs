@@ -1,0 +1,75 @@
+import {named,makePrompt} from './core.mjs';
+import {NPC_LIMIT,validateDiscovery} from './npc.mjs';
+
+// Remove only scene metadata from planning copies. Never edit saved chat.
+export function prose(text){
+ return String(text??'').replace(/^\s*\**\s*\[(?=[^\]]*\bPresent\s*:)[^\]]*\]\**\s*/iu,'');
+}
+export function compactChat(chat){
+ return chat.map(m=>m.is_user?m:{name:m.name,mes:prose(m.mes)});
+}
+export function needsReaction(messages,candidates,cast){
+ return messages.some(m=>{
+  const text=prose(m.mes);
+  const ids=named(text,cast);
+  return candidates.some(c=>ids.includes(c.id)) ||
+   /\b(anyone|anybody|everyone|all of you|you all|you guys|the rest of you)\b[^?？]{0,110}[?？]/iu.test(text);
+ });
+}
+export function headerRule(chat,index,economy){
+ if(!economy)return '';
+ const sent=chat.slice(index+1).some(m=>!m.is_user&&!m.is_system&&prose(m.mes)!==String(m.mes??''));
+ return sent?'TurnFlow header override: a scene header is already present in this round. Omit it and begin with your reply unless location, time or cast meaningfully changes. If changed, give the complete updated header.':'';
+}
+
+export function combinedPlan(opts,state,userName){
+ const {chat,allRoster,lore,max}=opts;
+ const cached=new Set(state.npcs.map(n=>n.ref).filter(Boolean));
+ const discover=(state.loreNPCs||state.minorNPCs)&&state.npcs.length<NPC_LIMIT;
+ const slots=discover?Math.min(4,NPC_LIMIT-state.npcs.length):0;
+ const start=Math.max(0,Math.min(chat.length-8,opts.lastUserIndex));
+ const base=makePrompt({...opts,chat:compactChat(chat.slice(start)),lastUserIndex:opts.lastUserIndex-start,
+  header:null,lore:[],max:max||opts.roster.length+slots});
+ const data=base.data;
+ const last=opts.lastUserIndex;
+ const latest=String(chat[last].mes);
+ data.latestHeader=opts.header?{present:opts.header.present,cast:opts.header.cast}:null;
+ data.transitionEvidence=compactChat(chat.slice(Math.max(opts.header?.index+1||0,chat.length-8))).map(m=>String(m.mes).slice(-650)).concat(latest).join('\n');
+ data.userName=userName;
+ data.lore=lore.map(({ref,title,keys,content})=>({ref,title,keys,content:content.slice(0,cached.has(ref)?180:850)}));
+ // The planner receives each recent message once, with transition evidence marked in place.
+ const evidenceText=data.transitionEvidence;
+ delete data.transitionEvidence;
+ data.recent=data.recent.flatMap((m,i)=>{
+  const index=chat.length-data.recent.length+i;
+  if(index===last)return [];
+  return [{...m,afterHeader:index>(opts.header?.index??-1)}];
+ });
+ const instructions=base.instructions.replaceAll('transitionEvidence','latestUser or recent messages marked afterHeader');
+ const evidence=[latest,...data.recent.map(m=>m.text),data.latestHeader?.present,data.latestHeader?.cast].join('\n');
+ const extra=discover?`In the SAME JSON add "npcs" (empty array when none). Find at most ${slots} new individual NPCs. Reuse existing cast IDs, never duplicate them. Exclude the player, objects, groups and offstage mentions. Lore enabled: ${!!state.loreNPCs}, minor roles enabled: ${!!state.minorNPCs}, plausible new minor entrances enabled: ${!!(state.minorNPCs&&state.introductions)}. Each new entry has {"name":"exact name or role","source":"lore or minor","ref":"exact supplied lore ref or empty for minor","status":"present, idle, remote, entering or leaving","evidence":"verbatim scene quote naming them","introduction":false,"profile":"brief role"}. Only introduce a new minor role when the latest user action warrants it, with introduction true, status entering and evidence quoted from latestUser. Remote needs active contact. Include new speakers by exact display name in speakers if appropriate. Existing characters use their IDs. Never write dialogue.`:'';
+ return {...base,systemPrompt:base.systemPrompt+' Include validated new NPC candidates when requested.',
+  prompt:instructions+'\n'+extra+'\nSCENE DATA:\n'+JSON.stringify(data),
+  evidenceText,
+  discover:raw=>discover?validateDiscovery(raw,{roster:allRoster,lore,settings:state,evidence,latest,userName,prior:state.npcs}):[]};
+}
+
+export function profiles(c){
+ const list=c.extensionSettings?.connectionManager?.profiles;
+ return Array.isArray(list)?list.filter(p=>p?.id&&p.name):[];
+}
+export function profileKey(key){return 'chat:'+key;}
+export function plannerId(c,key){return c.extensionSettings?.turnFlowPlanners?.[profileKey(key)]||'';}
+export async function requestPlan(c,key,state,request,length){
+ const id=state.economy&&plannerId(c,key);
+ const {systemPrompt,prompt}=request;
+ if(!id)return c.generateRaw({systemPrompt,prompt,responseLength:length,trimNames:false});
+ if(!profiles(c).some(p=>p.id===id))throw Error('Planning profile unavailable. Select a different profile in TurnFlow.');
+ const service=c.ConnectionManagerRequestService??(await import('/scripts/extensions/shared.js')).ConnectionManagerRequestService;
+ if(!service?.sendRequest)throw Error('Planning profiles unavailable on this build. Select Current model.');
+ const messages=[{role:'system',content:systemPrompt},{role:'user',content:prompt}];
+ const result=await service.sendRequest(id,messages,length,{stream:false,extractData:true});
+ const text=typeof result==='string'?result:result?.content??result?.choices?.[0]?.message?.content??result?.choices?.[0]?.text;
+ if(typeof text!=='string'||!text.trim())throw Error('Planning profile returned no text. Check the connection or choose Current model.');
+ return text;
+}

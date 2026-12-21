@@ -27,3 +27,4 @@
  #turnflow-panel .sd-cast{max-height:none}
  #turnflow-panel .sd-queue-row{flex-wrap:wrap}
 }
+#turnflow-panel .sd-field .sd-select{max-width:58%;min-width:0;text-overflow:ellipsis}
