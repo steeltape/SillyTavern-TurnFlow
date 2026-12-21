@@ -19,9 +19,9 @@ export function needsReaction(messages,candidates,cast){
 export function headerRule(chat,index,enabled){
  if(!enabled)return '';
  const sent=latestHeader(chat.slice(index+1).filter(m=>!m.is_user&&!m.is_system));
- const format='[ 👥 Present: names | 👤 Cast status: exceptions ]';
- const details=' Replace placeholders with exact names. Present lists only people physically here, including the player if present. Separate exceptions with semicolons: name remote by phone/video/text, name idle, name entering, name leaving, or none. Omit absent people. Active remote participants can speak from elsewhere. No clock or other fields. Then write your own reply.';
- if(sent?.present&&sent.cast)return 'TurnFlow header override: skip the header and go directly to your reply unless attendance changes. Only if it changes, start with one updated line '+format+details;
+ const format='[ 🕰️ time | 🗓️ date | 👥 Present: names | 👤 Cast status: exceptions ]';
+ const details=' Replace placeholders with exact names. Present lists only people physically here, including the player if present. Separate exceptions with semicolons: name remote by phone/video/text, name idle, name entering, name leaving, or none. Omit absent people. Active remote participants can speak from elsewhere. Time is the in-story clock, such as 8:15 PM, and date is the in-story day, such as Mon, Jun 8. Continue both from the latest header or story and advance them only as story time passes; if none is established, choose a plausible one. No other fields. Then write your own reply.';
+ if(sent?.present&&sent.cast)return 'TurnFlow header override: skip the header and go directly to your reply unless attendance changes or notable story time passes. Only then, start with one updated line '+format+details;
  return 'Start with exactly one compact cast line '+format+details;
 }
 

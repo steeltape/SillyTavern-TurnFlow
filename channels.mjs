@@ -1,6 +1,6 @@
 import {aliasResolver,named,contactTargets} from './core.mjs';
 
-const endVoice=/\b(?:hang(?:s|ing)? up|hung up|end(?:s|ed|ing)? (?:the |my |our )?(?:video )?call|call (?:ends|ended|drops|dropped|disconnects|disconnected)|decline[ds]? (?:the )?call|no answer|goes to voicemail)\b/i;
+const endVoice=/\b(?:hang(?:s|ing)? up|hung up|end(?:s|ed|ing)? (?:the |my |our |this |that |her |his |their )?(?:phone |video )?calls?|disconnect(?:s|ed)? (?:the )?(?:phone |video )?call|(?:call|line) (?:ends|ended|drops|dropped|disconnects|disconnected|goes dead|went dead|cuts out|cut out)|decline[ds]? (?:the )?call|no answer|goes to voicemail)\b/i;
 const endText=/\b(?:close[ds]? (?:the |my )?(?:chat|thread|conversation|whatsapp)|stop(?:ped)? (?:texting|messaging)|end(?:ed)? (?:the )?(?:chat|conversation))\b/i;
 const future=/\b(?:never|don.t|won.t|didn.t|do not|not|might|could|will|should|going to|gonna|want to|plan to|about to)\s*$/i;
 const refused=/\b(?:don.t|didn.t|do not|never|won.t|not|might|should|want to|plan to|going to|gonna|will)\s+(?:call|text|message|dial|send|phone|hang|end|put|switch|close)\b/i;
@@ -8,6 +8,8 @@ const channelNames=['phone','video','message'];
 const voice=x=>x.channel!=='message';
 const describe=links=>Object.values(links).map(x=>({name:x.name,channel:x.channel,shared:!!x.shared,pending:!!x.pending}));
 const channelCue=/\b(?:call\w*|phon\w*|text\w*|message\w*|messaging|dial\w*|ring\w*|rang|speaker\w*|whatsapp\w*|video|facetime|dm|send\w*|sent|reply|replied|line|inbox|buzz\w*|pick\w* up|answer\w*)\b/i;
+// Strip scene headers so a status line is never read as a hang-up or a new contact.
+const body=text=>String(text??'').replace(/\[[^\]]*\b(?:Present|Cast\s+status)\s*:[^\]]*\]/igu,'').replace(/^.*\b(?:Present|Cast\s+status)\s*:.*$/gimu,'');
 function ended(text,channel){
  const m=(channel==='message'?endText:endVoice).exec(text);
  return !!m&&!future.test(text.slice(0,m.index));
@@ -41,30 +43,64 @@ export function direct(text,list){
  }
  return found.sort((a,b)=>a.index-b.index);
 }
+// Reconcile saved links with the latest scene header. Pure and deterministic: no model request.
+// A header written after a link's opening round that tracks remote people (a Cast status or Remote
+// field, or a user-written header) and no longer marks this person remote ends the link. This is what
+// lets preset-written status lines end calls when TurnFlow's own header is switched off.
+// After a call ended, a later header that still says remote (often a copied status line) is ignored
+// unless the messages since the hang-up show new contact with that person.
+export function reconcile({chat=[],header,states,links={},ended:closed={},overrides={},roster=[]}){
+ states={...states};links={...links};closed={...closed};
+ const at=header?chat[header.index]:null;
+ const tracked=!!at&&(header.cast!==null||!!at.is_user);
+ const userBetween=(from,to)=>chat.slice(from+1,to).some(m=>m?.is_user&&!m?.is_system);
+ for(const c of roster){
+  const id=c.id;
+  if(overrides?.[id])continue;
+  const link=links[id];
+  if(link){
+   const since=Number.isInteger(link.since)?link.since:-1;
+   if(tracked&&states[id]!=='remote'&&header.index>since&&(at.is_user||userBetween(since,header.index))){
+    delete links[id];closed[id]=header.index;continue;
+   }
+   if(!c.muted)states[id]='remote';
+   continue;
+  }
+  const end=closed[id];
+  if(!Number.isInteger(end)||states[id]!=='remote'||!header||header.index<=end)continue;
+  const fresh=chat.slice(end+1,header.index+1).some(m=>{
+   const text=body(m?.mes);
+   return named(text,roster).includes(id)&&channelCue.test(text)&&!ended(text,'phone')&&!ended(text,'message');
+  });
+  if(fresh)delete closed[id];
+  else states[id]='absent';
+ }
+ return {states,links,ended:closed};
+}
 export function withChannels(prompt,state){
  const rules=`Remote participation: active links ${JSON.stringify(describe(state.links??{}))}. In the SAME JSON add "links":[] with changes only. Each change is {"id":"cast id or newly discovered NPC name","action":"outgoing|incoming|continue|share|private|end|initiate","channel":"phone|video|message","evidence":"exact quote from latestUser"}. Resolve indirect references using recent context only when unambiguous. Include the contact in speakers when an answer is due. Track incoming/outgoing calls, video, WhatsApp, photos, texts, speakerphone and hangups. An unanswered incoming call only rings. Never answer for the player. For an active conversation use continue when addressed, share for speakerphone or showing a text, private to stop sharing. End only the relevant connection. No contact from mere mentions, intentions, refusals or missed calls. Offstage characters may initiate a plausible incoming contact only when the latest user scene provides a clear story cue, such as an expected update, and the person is selected to speak. Never invent a connection just because someone is elsewhere. Nearby people can hear a speakerphone, not private remote dialogue. A text stays private unless explicitly shown. No real communications.`;
  return {...prompt,prompt:prompt.prompt.replace('\nSCENE DATA:\n','\n'+rules+'\nSCENE DATA:\n')};
 }
 export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
  const text=String(chat[index].mes);
- const links={...state.links},changes=new Map(),closed=new Set();
+ const links={...state.links},changes=new Map(),closed=new Set(),endedAt={...state.ended};
  const resolve=aliasResolver(roster);
  const get=id=>roster.find(c=>c.id===id);
  const known=id=>get(id)?id:resolve(id);
  const usable=c=>c&&!c.muted&&(!c.overridden||c.status==='remote');
  function close(id){
-  delete links[id];changes.delete(id);closed.add(id);
-  if(!state.overrides[id])plan.states[id]='absent';
+  delete links[id];changes.delete(id);closed.add(id);endedAt[id]=index;
+  if(!state.overrides?.[id])plan.states[id]='absent';
  }
  function set(id,action,channel){
   const c=get(id);
   if(!usable(c)||closed.has(id))return;
   const last=links[id];
-  const item={id,name:c.name,channel,shared:last?.channel===channel&&!!last.shared,
+  const item={id,name:c.name,channel,since:Number.isInteger(last?.since)?last.since:index,shared:last?.channel===channel&&!!last.shared,
    pending:channel!=='message'&&['incoming','initiate'].includes(action)&&!/(?:pick(?:ed)? up|answer(?:ed)?|accept(?:ed)?)\b/i.test(text)};
   if(action==='share'||(voice(item)&&/\b(?:on speaker(?:phone)?|turn on speakerphone)\b/i.test(text)))item.shared=true;
   if(action==='private')item.shared=false;
-  links[id]=item;
+  links[id]=item;delete endedAt[id];
   changes.set(id,{...item,action});
   plan.states[id]='remote';
  }
@@ -125,7 +161,7 @@ export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
  for(const x of explicit)if(!changes.has(x.id)||forced)set(x.id,x.action??'outgoing',x.channel);
  plan.queue=plan.queue.filter(id=>!closed.has(id));
  const contacts=[...changes.values()].sort((a,b)=>Number(explicit.some(x=>x.id===b.id))-Number(explicit.some(x=>x.id===a.id))).filter(x=>!['private','share'].includes(x.action)||plan.queue.includes(x.id)||explicit.some(e=>e.id===x.id));
- return {contacts,links,closed};
+ return {contacts,links,closed,ended:endedAt};
 }
 export function channelNote(links,id,action){
  const link=links?.[id];
@@ -137,5 +173,11 @@ export function channelNote(links,id,action){
  return rules+' You are remote by '+link.channel+'. '+(action==='initiate'||(action==='incoming'&&link.channel==='message')?'Initiate the contact in your own voice.':'Respond naturally through that channel.')+' For messages, write the actual message. For calls, speak as yourself.';
 }
 export function finishLink(text,link){
- return link&&ended(String(text).replace(/\[[^\]]*Present:[^\]]*\]/ig,''),link.channel);
+ return link&&ended(body(text),link.channel);
+}
+// After any reply, find links that reply ended: the speaker's own link, or another connection
+// the reply names explicitly (for example a local character hanging up on the caller).
+export function endedBy(text,speakerId,links,roster){
+ const clean=body(text),ids=named(clean,roster);
+ return Object.values(links??{}).filter(l=>(l.id===speakerId||ids.includes(l.id))&&ended(clean,l.channel)).map(l=>l.id);
 }

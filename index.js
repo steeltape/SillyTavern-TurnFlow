@@ -1,4 +1,4 @@
-import {direct,withChannels,route,channelNote,finishLink} from './channels.mjs';
+import {direct,withChannels,route,channelNote,endedBy,reconcile} from './channels.mjs';
 import {combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
 import {lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
 import {NPC_LIMIT,bookNames,loreEntries,mergeRoster,discoveryPrompt,validateDiscovery,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
@@ -42,10 +42,9 @@ function currentAttendance(s,st){
  const header=latestHeader(s.chat);
  const changed=header?.signature!==st.header;
  const states=changed&&header?readAttendance(header,s.roster,st.attendance):readAttendance(null,s.roster,st.attendance);
- for(const [id,link] of Object.entries(st.links??{})){
-  if(!st.overrides[id]&&s.roster.some(c=>c.id===id&&!c.muted)&&!(changed&&header&&s.chat[header.index]?.is_user&&states[id]!=='remote'))states[id]='remote';
- }
- return {header,states,roster:effective(s.roster,states,st.overrides),changed};
+ // Attendance tracking is independent of the optional header injection: preset headers count too.
+ const r=reconcile({chat:s.chat,header,states,links:st.links,ended:st.ended,overrides:st.overrides,roster:s.roster});
+ return {header,states:r.states,links:r.links,ended:r.ended,roster:effective(s.roster,r.states,st.overrides),changed};
 }
 function guard(s){
  if(!s)return 'Open a group chat.';
@@ -114,7 +113,7 @@ function render(){
  const status=el('span',running?v.phase:st.enabled?'On · '+eligible(a.roster).length+' eligible'+(replied?' · '+replied+' replied':''):'Off','sd-bar-status');
  bar.append(open,status,btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
  root.replaceChildren();
- const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.7.1','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
+ const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.7.2','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
  const sub=el('div',undefined,'sd-top');const toggle=el('input');toggle.type='checkbox';toggle.checked=st.enabled;toggle.disabled=!!running;
  toggle.addEventListener('change',()=>change(s,x=>x.enabled=toggle.checked));sub.append(field('Enable for this chat',toggle),el('span',st.enabled?'Enabled':'Paused','sd-pill '+(st.enabled?'sd-on':'')));root.append(sub);
  if(blocked){const warn=el('div',blocked+' Disable other directors and native Auto-mode before testing.','sd-warning');root.append(warn);}
@@ -161,12 +160,12 @@ function render(){
  root.append(controls,title('Dynamic NPCs'),npcControls,el('p','Discovers NPCs from active lore and scene context. New incidental characters are optional, never a fixed cast list.','sd-note'));
  if(s.c.extensionSettings&&!running)root.append(btn('Use NPC options as global defaults',()=>{s.c.extensionSettings.sceneDirectorDynamicDefaults={loreNPCs:st.loreNPCs,minorNPCs:st.minorNPCs,introductions:st.introductions};s.c.saveSettingsDebounced?.();globalThis.toastr?.success?.('Saved defaults for new chats.','TurnFlow');},'sd-btn sd-secondary'));
  root.append(el('p','The speaker limit is a maximum. Characters can stay quiet.','sd-note'));
- if(Object.keys(st.links??{}).length){
+ if(Object.keys(a.links).length){
   root.append(title('Active calls and messages'));
-  for(const link of Object.values(st.links)){
+  for(const link of Object.values(a.links)){
    const row=el('div',undefined,'sd-field');
    row.append(el('span',link.name+' · '+link.channel+(link.pending?' · ringing':link.shared?' · shared':' · private')));
-   if(!running)row.append(btn('End',()=>change(s,x=>{delete x.links[link.id];x.attendance[link.id]='absent';x.header=a.header?.signature??'';}),'sd-mini'));
+   if(!running)row.append(btn('End',()=>change(s,x=>{x.links={...a.links};delete x.links[link.id];x.ended={...a.ended,[link.id]:s.chat.length-1};x.attendance={...a.states,[link.id]:'absent'};x.header=a.header?.signature??'';}),'sd-mini'));
    root.append(row);
   }
  }
@@ -304,7 +303,8 @@ async function triggerSpeaker(run,id,words){
  checkRun(run);
  const s=session();const st=settings(s),a=currentAttendance(s,st),c=a.roster.find(c=>c.id===id);
  const contact=run.contacts?.find(x=>x.id===id);
- const canSpeak=r=>!!r&&!r.muted&&(eligible([r]).length>0||!!contact&&!r.overridden||r.virtual&&run.newNpcIds?.includes(r.id)&&r.intro&&!r.overridden&&r.status==='absent');
+ // A contact whose connection ended earlier in this round no longer bypasses attendance.
+ const canSpeak=r=>!!r&&!r.muted&&(eligible([r]).length>0||!!contact&&!!run.links?.[id]&&!r.overridden||r.virtual&&run.newNpcIds?.includes(r.id)&&r.intro&&!r.overridden&&r.status==='absent');
  if(!canSpeak(c))return {skipped:true};
  const err=guard(s);if(err)throw Error(err);
  await waitIdle(run);
@@ -329,7 +329,7 @@ async function triggerSpeaker(run,id,words){
  console.debug('[TurnFlow] Forced card:',target.name,'characterId:',target.characterId,'avatar:',target.id);
  // The card itself owns identity. Do not force a different name in the model prompt.
  if(run.compactHeader&&!inject)throw Error('SillyTavern cannot inject a cast header on this build. Turn off Inject compact cast header to use your preset.');
- if(inject)inject(INJECTION,'Portray only the currently active character card, {{char}}. Never impersonate another NPC or the user. '+lengthRule(words)+' Minimal action and no unnecessary internal monologue. No routing tags, speaker labels or extra character responses. Follow the story and active character card. End after your own turn. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action)+' '+headerRule(live.chat,run.userIndex,run.compactHeader),1,0,false,0);
+ if(inject)inject(INJECTION,'Portray only the currently active character card, {{char}}. Never impersonate another NPC or the user. '+lengthRule(words)+' No unnecessary internal monologue. No routing tags, speaker labels or extra character responses. Follow the story and active character card. End after your own turn. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action)+' '+headerRule(live.chat,run.userIndex,run.compactHeader),1,0,false,0);
  try{
   await generate('normal',{force_chid:target.characterId,automatic_trigger:true});
   const deadline=Date.now()+120000;
@@ -361,11 +361,8 @@ async function runTurn(s,index,manual=false,forced=null){
  try{
   await sleep(250);await waitIdle(run);checkRun(run);
   let live=session();let state=settings(live);let a=currentAttendance(live,state);
-  if(a.changed&&a.header&&live.chat[a.header.index]?.is_user){
-   for(const [id] of Object.entries(state.links??{})){
-    if(a.states[id]!=='remote')delete state.links[id];
-   }
-  }
+  // Persist links ended by a newer user or preset header before planning.
+  state.links=a.links;state.ended=a.ended;
   const already=new Set(answered.map(m=>answeredId(m,live.roster)).filter(Boolean));
   const max=forced?1:state.max>0?Math.max(0,state.max-already.size):0;
   if(!forced&&state.max>0&&!max){update('Waiting for you',{reason:'Speaker ceiling already reached. Use Remote reply for an extra reply.'});return;}
@@ -397,7 +394,7 @@ async function runTurn(s,index,manual=false,forced=null){
   let plan;
   function connect(raw,proposed){
    const result=route({raw,chat:live.chat,index,roster:list,state,plan:proposed,explicit:run.contacts,forced});
-   run.links=result.links;run.contacts=result.contacts;
+   run.links=result.links;run.contacts=result.contacts;run.ended=result.ended;
    return prioritizeContacts(proposed,list,proposed.states,state.overrides,result.contacts,max);
   }
   if(forced){
@@ -424,8 +421,8 @@ async function runTurn(s,index,manual=false,forced=null){
     plan=connect('',{...initial,reason:'Direct reply only. '+String(e.message??e)});
    }
   }
-  const previousLinks=state.links??{},previousAttendance=state.attendance;
-  state.links=run.links;
+  const previousLinks=state.links??{},previousAttendance=state.attendance,previousEnded=state.ended;
+  state.links=run.links;state.ended=run.ended??state.ended;
   state.attendance={...a.states,...plan.states};state.header=a.header?.signature??'';save(live,state);
   update('Plan ready',{queue:[...plan.queue],reason:[plan.reason,run.loreWarning].filter(Boolean).join(' '),eligibleIds:eligible(effective(list,plan.states,state.overrides)).map(c=>c.id),ceiling:max||list.length});
   const allowReactions=!forced&&state.mode==='auto'&&state.participation!=='reserved'&&state.reactionCheck;
@@ -434,7 +431,7 @@ async function runTurn(s,index,manual=false,forced=null){
    panelOpen=true;update('Review the speaker queue');
    const proceed=await new Promise(resolve=>{previewResolver=resolve;render();});
    if(!proceed){
-    state.links=previousLinks;state.attendance=previousAttendance;save(live,state);
+    state.links=previousLinks;state.attendance=previousAttendance;state.ended=previousEnded;save(live,state);
     throw Error('Cancelled.');
    }
   }
@@ -456,9 +453,11 @@ async function runTurn(s,index,manual=false,forced=null){
     if(!result.skipped){
      view.completed.push(id);
      const now=session();
-     if(finishLink(now.chat.at(-1)?.mes,run.links[id])){
-      delete run.links[id];
-      const st=settings(now);st.links=run.links;st.attendance[id]='absent';
+     const gone=endedBy(now.chat.at(-1)?.mes,id,run.links,now.roster);
+     if(gone.length){
+      const st=settings(now);
+      for(const x of gone){delete run.links[x];if(!st.overrides[x]){st.attendance[x]='absent';}(st.ended??={})[x]=now.chat.length-1;}
+      st.links=run.links;
       st.header=latestHeader(now.chat)?.signature??'';save(now,st);
      }
     }

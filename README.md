@@ -1,8 +1,6 @@
-<img width="1734" height="907" alt="TurnFlow Tavern Group Chat" src="https://github.com/user-attachments/assets/5b4cd5e5-f282-475e-a992-052ef765b758" />
-<img width="1081" height="914" alt="Screenshot 2026-12-21 145425" src="https://github.com/user-attachments/assets/713492dd-3083-4dc8-ba32-5fcbfa9dd6de" />
 # TurnFlow — AI Group Chat Director
 
-**SillyTavern extension by steeltape · v1.7.1 · Formerly Scene Director**
+**SillyTavern extension by steeltape · v1.7.2 · Formerly Scene Director**
 
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
 
@@ -15,6 +13,37 @@ Works in **SillyTavern group chats**. Supports character cards, lorebook charact
 ## Install
 
 **One connection is enough.** TurnFlow uses your current model for planning and dialogue by default in both Standard and Economy Mode. Planning is a separate AI request and can use credits on the same connection. Calls and texts are fictional events inside your chat.
+
+### Updating from 1.7.1
+
+Replace the extension folder and reload. Settings and presets stay the same. Ended calls and text chats now stay ended, also when your preset writes the status line and **Inject compact cast header** is off. A connection that was stuck in 1.7.1 clears itself at the next turn once the latest status line no longer lists that person as remote. See [CHANGELOG.md](CHANGELOG.md).
+
+### Updating from 1.6.1
+
+Replace the extension folder, reload SillyTavern and reopen your group chat. The new switch starts on in existing and new chats. If you already added the old README prompt or use the bundled Adaptive preset, turn it off in that chat to keep your original layout.
+
+### Updating from 1.6.0
+
+Replace the extension folder and reload. Your preset and chat settings stay the same. The planner and reaction check no longer request written explanations. The queue shows speaker progress and warnings.
+
+### Updating from 1.5
+
+Stop the queue, update the existing extension or replace its folder and reload SillyTavern. Keep your existing 1.5 preset and chat settings. The new communication logic runs in the existing planner. If you previously chose a separate planning profile, that choice stays active in Economy Mode. To use one connection, choose **TurnFlow → Turn settings → Planning profile → Current model**. The picker appears in Economy Mode when saved profiles exist or a previous selection needs attention.
+
+Use a SillyTavern build that supports group chats, third-party UI extensions and the `generateRaw` API. Connect a model that can follow instructions and return JSON for planning. TurnFlow uses your existing connection. No separate API key, build step or server plugin is required.
+
+Only install extension code from a source you trust. Back up your chats and presets before upgrading.
+
+### Updating TurnFlow 1.4
+
+Stop the queue. Update the existing extension in place or replace the old folder with the extracted folder. Reload the page. Your settings carry over. Economy Mode starts off. Review the [compact cast header](#compact-cast-header) setting. Back up custom edits first.
+
+### Upgrading from Scene Director
+
+1. Stop any running queue. Move the old Scene Director folder **outside** SillyTavern's extension directories or uninstall the old extension. Check both personal and shared installations.
+2. Install TurnFlow using one method below. Never run both copies together.
+3. Reload SillyTavern and reopen the same group **and chat**. TurnFlow reads the original chat metadata and NPC defaults. Check attendance overrides, reply length and the enable switch. An existing chat may still use Medium even though new chats use Adaptive.
+4. Review [Compact cast header](#compact-cast-header).
 
 ### From a Git repository
 
@@ -38,11 +67,11 @@ Replace `<user-handle>` with the actual account folder, often `default-user`. Fo
 
 In **TurnFlow → Turn settings**, use **Inject compact cast header**. This switch is saved per chat and works in Standard and Economy Mode.
 
-- **On by default** — TurnFlow adds a short instruction to the replies it generates for cards and cardless NPCs. The first reply should show one line. Later speakers skip it unless the cast changes.
+- **On by default** — TurnFlow adds a short instruction to the replies it generates for cards and cardless NPCs. The first reply should show one line. It carries the in-story time and date, which the model continues from the previous header. Later speakers skip it unless the cast changes or notable story time passes.
 - **Off** — Your preset controls the format and frequency. Use this with the bundled Adaptive preset or your own header. TurnFlow continues reading existing headers. Cardless NPCs use a separate prompt and receive no header instruction when off.
 
 ```text
-[ 👥 Present: Rowan, Nora, Sage, Ada | 👤 Cast status: Finn remote by video; Ada idle ]
+[ 🕰️ 8:15 PM | 🗓️ Mon, Jun 8 | 👥 Present: Rowan, Nora, Sage, Ada | 👤 Cast status: Finn remote by video; Ada idle ]
 ```
 
 Keep physically present people in Present, including anyone idle in the room. Here Ada is asleep in the room. If no exceptions apply, use `Cast status: none`. Older full headers and `[ 👥 Present: Rowan, Nora | 👤 Remote: Finn ]` are also recognized.
@@ -124,6 +153,8 @@ Here Rowan is the player. Ada is asleep in the room. Finn can speak over the pho
 | Leaving | Can speak during departure. Mark absent once gone. |
 | Absent | Away and disconnected. Excluded from ordinary replies. |
 
+Once TurnFlow tracks someone as here, a header that simply leaves them out of **Present:** does not remove them. Mark a departure explicitly, for example `Cast status: Nora departed`, or let the story say they left.
+
 **Auto** lets the header and planner track changes. A manual choice persists for that chat until you return the character to Auto or press **Clear manual overrides**. Group mute takes priority. Mentioning someone's name or visiting their home does not establish a connection.
 
 ## Remote replies
@@ -143,7 +174,7 @@ Here Rowan is the player. Ada is asleep in the room. Finn can speak over the pho
 | I text the receptionist for my room number. | An established or newly discovered minor NPC can respond without a card. |
 | I close the chat. | End the text exchange. Name the person if more than one conversation is open. |
 
-TurnFlow remembers active connections in that group chat. Check **Active calls and messages** to see ringing, shared or private status. Use **End** to correct an outdated connection. A private channel gives the model instructions about what characters can perceive. It does not hide messages in the chat or remove them from model context.
+TurnFlow remembers active connections in that group chat. A connection ends when you hang up or close the chat, when a reply hangs up (the caller's own, or another character's reply that names them), or when a newer **Cast status** or **Remote** line, from TurnFlow or your preset, no longer lists the person as remote. After a call ends, a status line that still says remote is treated as copied and ignored until the story shows new contact, such as a new call or text. This works the same with the compact header on or off. A header with only **Present:** cannot end a call. Check **Active calls and messages** to see ringing, shared or private status. Use **End** to correct an outdated connection. A private channel gives the model instructions about what characters can perceive. It does not hide messages in the chat or remove them from model context.
 
 The planner can propose an incoming contact when the story gives an offstage character a reason to reach out, such as a promised update. This happens on a user turn. It does not run in the background or contact real phone numbers, apps or people. For cardless characters enable the appropriate NPC source. Discovery still needs enough evidence to identify the person.
 
@@ -225,6 +256,7 @@ node mobile.test.mjs
 node economy.test.mjs
 node channels.test.mjs
 node diagnostic.test.mjs
+node remote.test.mjs
 ```
 
 Tests exercise attendance, speaker identity, direct contact, NPC discovery, participation, reply targets and a simulated mobile viewport. Before publishing, repeat the first conversation with a connected model and open the panel on a physical phone.
