@@ -5,7 +5,6 @@
 <img width="1081" height="914" alt="Screenshot 2026-12-21 145425" src="https://github.com/user-attachments/assets/dc8543b7-b350-4f10-9145-483e909e38a7" />
 
 
-
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
 
 Works in **SillyTavern group chats**. Supports character cards, lorebook characters, occasional NPCs and fictional phone or text conversations.
@@ -42,6 +41,10 @@ If the download page provides a Git repository, open **Extensions → Install ex
 Replace `<user-handle>` with the actual account folder, often `default-user`. For a custom data root, use that location. Check for an accidental second nested folder. The manifest, JavaScript, modules and stylesheet must stay together.
 
 3. Refresh SillyTavern and check the extension list. If necessary, restart the server and reload the browser. For future ZIP updates, replace the installed folder with the new one.
+
+<img width="439" height="729" alt="Screenshot 2026-12-21 145636" src="https://github.com/user-attachments/assets/e5cec05a-61fd-4b1d-b9c9-b594247cb494" />
+<img width="397" height="576" alt="Screenshot 2026-12-21 145654" src="https://github.com/user-attachments/assets/8491882b-cd93-4f38-946a-5bc1825a2268" />
+ 
 
 ## First conversation
 
