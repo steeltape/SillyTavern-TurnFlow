@@ -1,4 +1,6 @@
-import {aliasResolver,named,contactTargets} from './core.mjs';
+import {aliasResolver,named,contactTargets,norm} from './core.mjs';
+// A connection with no activity for this many of the player's messages is treated as over.
+export const IDLE_ROUNDS=3;
 
 const endVoice=/\b(?:hang(?:s|ing)? up|hung up|end(?:s|ed|ing)? (?:the |my |our |this |that |her |his |their )?(?:phone |video )?calls?|disconnect(?:s|ed)? (?:the )?(?:phone |video )?call|(?:call|line) (?:ends|ended|drops|dropped|disconnects|disconnected|goes dead|went dead|cuts out|cut out)|decline[ds]? (?:the )?call|no answer|goes to voicemail)\b/i;
 const endText=/\b(?:close[ds]? (?:the |my )?(?:chat|thread|conversation|whatsapp)|stop(?:ped)? (?:texting|messaging)|end(?:ed)? (?:the )?(?:chat|conversation))\b/i;
@@ -54,6 +56,18 @@ export function reconcile({chat=[],header,states,links={},ended:closed={},overri
  const at=header?chat[header.index]:null;
  const tracked=!!at&&(header.cast!==null||!!at.is_user);
  const userBetween=(from,to)=>chat.slice(from+1,to).some(m=>m?.is_user&&!m?.is_system);
+ // Quiet connections lapse: no reply from them, no mention by the player and no contact narrated by others
+ // for IDLE_ROUNDS player messages. Returns the index where it lapsed, or -1.
+ function idle(c,from){
+  let active=from;
+  chat.forEach((m,i)=>{
+   if(i<=from||m?.is_system)return;
+   const text=body(m?.mes),here=named(text,roster).includes(c.id);
+   if(m?.is_user?here:(m?.original_avatar===c.id||norm(m?.name)===norm(c.name)||here&&channelCue.test(text)))active=i;
+  });
+  const later=chat.map((m,i)=>m?.is_user&&!m?.is_system&&i>active?i:-1).filter(i=>i>=0);
+  return later.length>=IDLE_ROUNDS?later[IDLE_ROUNDS-1]:-1;
+ }
  for(const c of roster){
   const id=c.id;
   if(overrides?.[id])continue;
@@ -63,11 +77,20 @@ export function reconcile({chat=[],header,states,links={},ended:closed={},overri
    if(tracked&&states[id]!=='remote'&&header.index>since&&(at.is_user||userBetween(since,header.index))){
     delete links[id];closed[id]=header.index;continue;
    }
+   const lapsed=idle(c,since);
+   if(lapsed>=0){delete links[id];closed[id]=lapsed;states[id]='absent';continue;}
    if(!c.muted)states[id]='remote';
    continue;
   }
   const end=closed[id];
-  if(!Number.isInteger(end)||states[id]!=='remote'||!header||header.index<=end)continue;
+  if(!Number.isInteger(end)&&states[id]==='remote'&&!c.muted){
+   // Remote only because a status line says so: the same inactivity rule applies.
+   const lapsed=idle(c,-1);
+   if(lapsed>=0){closed[id]=lapsed;states[id]='absent';}
+   continue;
+  }
+  if(!Number.isInteger(end)||states[id]!=='remote'||!header)continue;
+  if(header.index<=end){states[id]='absent';continue;}// header predates the ending
   const fresh=chat.slice(end+1,header.index+1).some(m=>{
    const text=body(m?.mes);
    return named(text,roster).includes(id)&&channelCue.test(text)&&!ended(text,'phone')&&!ended(text,'message');
