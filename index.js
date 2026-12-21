@@ -1,5 +1,5 @@
 import {direct,withChannels,route,channelNote,finishLink} from './channels.mjs';
-import {combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan} from './economy.mjs';
+import {combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
 import {lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
 import {NPC_LIMIT,bookNames,loreEntries,mergeRoster,discoveryPrompt,validateDiscovery,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
 const KEY='sceneDirectorV1', INJECTION='turnflow-speaker';
@@ -8,6 +8,14 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const clone=x=>JSON.parse(JSON.stringify(x));
 let root,bar,activeRun=null,view={phase:'Ready',queue:[],completed:[],reason:'',error:'',chatKey:''},lastEvent='',panelOpen=false,attached=false,previewResolver=null;
 const fallback=new Map();
+let probe={};
+async function checkPlanner(s,st,id){
+ if(probe.busy||activeRun||busyNative()||session()?.key!==s.key)return;
+ probe={key:s.key,id,busy:true,message:'Testing planner…'};render();
+ try{probe.message=await testPlanner(s.c,s.key,st);}
+ catch(e){probe.failed=true;probe.message=String(e.message??e);}
+ finally{probe.busy=false;render();}
+}
 function session(){
  const c=ctx();if(!c?.groupId)return null;
  const group=Object.values(c.groups??{}).find(g=>String(g?.id)===String(c.groupId));
@@ -106,7 +114,7 @@ function render(){
  const status=el('span',st.enabled?(running?v.phase:'On · '+eligible(a.roster).length+' eligible'+(replied?' · '+replied+' replied':'')):'Off','sd-bar-status');
  bar.append(open,status,btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
  root.replaceChildren();
- const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.6.0','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
+ const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.7.0','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
  const sub=el('div',undefined,'sd-top');const toggle=el('input');toggle.type='checkbox';toggle.checked=st.enabled;toggle.disabled=!!running;
  toggle.addEventListener('change',()=>change(s,x=>x.enabled=toggle.checked));sub.append(field('Enable for this chat',toggle),el('span',st.enabled?'Enabled':'Paused','sd-pill '+(st.enabled?'sd-on':'')));root.append(sub);
  if(blocked){const warn=el('div',blocked+' Disable other directors and native Auto-mode before testing.','sd-warning');root.append(warn);}
@@ -124,6 +132,8 @@ function render(){
  controls.append(field('Conversation participation',participation),option('Check for follow-up reactions', 'reactionCheck'));
  controls.append(el('p',st.participation==='reserved'?'Mostly direct respondents; fewer unsolicited reactions.':st.participation==='lively'?'More natural interjections and group banter, never a fixed quota.':'Direct answers plus spontaneous, personality-driven reactions.','sd-note'));
  controls.append(el('p','Follow-up check: one optional extra AI request after the first replies in Automatic mode (Natural or Lively).','sd-note'));
+ controls.append(option('Inject compact cast header','compactHeader'),
+  el('p',st.compactHeader?'Once per round, plus cast changes. Turn off if your preset includes a header.':'Your preset controls the header. TurnFlow still reads attendance.','sd-note'));
  controls.append(option('Economy Mode','economy'));
  if(st.economy){
   controls.append(el('p','One plan includes NPC discovery. Follow-ups only for named speakers or group questions. Reuse the first header when the scene stays the same.','sd-note'));
@@ -135,9 +145,16 @@ function render(){
    (s.c.extensionSettings.turnFlowPlanners??={})[profileKey(s.key)]=value;
    s.c.saveSettingsDebounced?.();render();
   });
-  picker.disabled=!!running||(!id&&!available.length);
+  picker.disabled=!!running||!!probe.busy||(!id&&!available.length);
   if(available.length||id)controls.append(field('Planning profile',picker));
   controls.append(el('p',id?'Separate planner selected. It receives recent chat, cast and lore. Choose Current model to use one connection.':'Using your current model for planning and replies. No second connection needed. A separate profile is optional.','sd-note'));
+  const test=btn('Test planner',()=>checkPlanner(s,st,id),'sd-btn sd-secondary');
+  test.disabled=!!running||!!probe.busy||busyNative();
+  controls.append(test,el('p','Sends one short sample request. No turn is added. Provider charges may apply.','sd-note'));
+  if(probe.key===s.key&&probe.id===id){
+   const output=el('div',probe.message,probe.failed?'sd-warning':'sd-note');
+   output.setAttribute('role','status');controls.append(output);
+  }
  }
  const npcControls=el('div',undefined,'sd-controls');
  npcControls.append(option('Lorebook characters', 'loreNPCs'),option('Cardless minor NPCs','minorNPCs'),option('Contextual NPC entrances','introductions'));
@@ -247,7 +264,7 @@ async function discoverNpcs(run,s,state,index){
  return validateDiscovery(raw,{...prompt,roster:a.roster,lore,settings:state,userName:s.c.name1??'',prior:state.npcs});
 }
 async function triggerVirtual(run,live,npc,current,words,contact){
- const result=npcReplyPrompt({npc,override:headerRule(live.chat,run.userIndex,run.economy),chat:live.chat,roster:current.roster,words,contact:null,userName:live.c.name1??'Player',lore:run.lore??[]});
+ const result=npcReplyPrompt({npc,override:headerRule(live.chat,run.userIndex,run.compactHeader),chat:live.chat,roster:current.roster,words,contact:null,userName:live.c.name1??'Player',lore:run.lore??[]});
  result.systemPrompt+=channelNote(run.links,npc.id,contact?.action);
  const native=await import('/script.js');
  const add=live.c.addOneMessage??native.addOneMessage;
@@ -311,7 +328,8 @@ async function triggerSpeaker(run,id,words){
  const before=live.chat.length;
  console.debug('[TurnFlow] Forced card:',target.name,'characterId:',target.characterId,'avatar:',target.id);
  // The card itself owns identity. Do not force a different name in the model prompt.
- if(inject)inject(INJECTION,'Portray only the currently active character card, {{char}}. Never impersonate another NPC or the user. '+lengthRule(words)+' Minimal action and no unnecessary internal monologue. No routing tags, speaker labels or extra character responses. Follow the story and active character card. End after your own turn. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If writing a scene header, reflect this roster and explicitly established changes. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action)+' '+headerRule(live.chat,run.userIndex,run.economy),1,0,false,0);
+ if(run.compactHeader&&!inject)throw Error('SillyTavern cannot inject a cast header on this build. Turn off Inject compact cast header to use your preset.');
+ if(inject)inject(INJECTION,'Portray only the currently active character card, {{char}}. Never impersonate another NPC or the user. '+lengthRule(words)+' Minimal action and no unnecessary internal monologue. No routing tags, speaker labels or extra character responses. Follow the story and active character card. End after your own turn. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action)+' '+headerRule(live.chat,run.userIndex,run.compactHeader),1,0,false,0);
  try{
   await generate('normal',{force_chid:target.characterId,automatic_trigger:true});
   const deadline=Date.now()+120000;
@@ -338,7 +356,7 @@ async function runTurn(s,index,manual=false,forced=null){
  // Do not silently append duplicate turns when the user has already received replies.
  const answered=s.chat.slice(index+1).filter(m=>!m.is_user&&!m.is_system&&String(m.mes??'').trim());
  if(answered.length&&!manual)return;
- const run={economy:st.economy,key:s.key,userIndex:index,cancelled:false,contacts:[]};activeRun=run;
+ const run={compactHeader:st.compactHeader!==false,key:s.key,userIndex:index,cancelled:false,contacts:[]};activeRun=run;
  view={chatKey:s.key,phase:'Planning speakers…',queue:[],completed:[],reason:'',error:''};render();
  try{
   await sleep(250);await waitIdle(run);checkRun(run);
@@ -403,7 +421,7 @@ async function runTurn(s,index,manual=false,forced=null){
    }catch(e){
     checkRun(run);
     if(!initial.queue.length)throw e;
-    plan=connect('',{...initial,reason:'AI planning failed; answering explicit contact only.'});
+    plan=connect('',{...initial,reason:'Direct reply only. '+String(e.message??e)});
    }
   }
   const previousLinks=state.links??{},previousAttendance=state.attendance;
@@ -411,7 +429,7 @@ async function runTurn(s,index,manual=false,forced=null){
   state.attendance={...a.states,...plan.states};state.header=a.header?.signature??'';save(live,state);
   update('Plan ready',{queue:[...plan.queue],reason:[plan.reason,run.loreWarning].filter(Boolean).join(' '),eligibleIds:eligible(effective(list,plan.states,state.overrides)).map(c=>c.id),ceiling:max||list.length});
   const allowReactions=!forced&&state.mode==='auto'&&state.participation!=='reserved'&&state.reactionCheck;
-  if(!view.queue.length&&state.mode!=='review'&&!(allowReactions&&already.size)){update('Waiting for you',{reason:plan.reason||'Nobody needs to speak.'});return;}
+  if(!view.queue.length&&state.mode!=='review'&&!(allowReactions&&already.size)){update('Waiting for you',{reason:view.reason||'Nobody needs to speak.'});return;}
   if(state.mode==='review'&&!forced){
    panelOpen=true;update('Review the speaker queue');
    const proceed=await new Promise(resolve=>{previewResolver=resolve;render();});
@@ -467,11 +485,11 @@ async function runTurn(s,index,manual=false,forced=null){
      const eligibleIds=new Set(candidates.roster.map(c=>c.id));
      const queue=extra.queue.filter(id=>eligibleIds.has(id)&&!doneIds.has(id));
      if(queue.length){
-      update('Reaction queue ready',{queue,reason:[view.reason,'Follow-up: '+(extra.reason||'Spontaneous reactions selected.')].filter(Boolean).join(' ')});
+      update('Reaction queue ready',{queue});
       const spokenWords=repliedMessages.reduce((n,m)=>n+String(m.mes??'').replace(/^\s*\[[^\]]*\]\s*/,'').trim().split(/\s+/).filter(Boolean).length,0);
       const nextWords=replyTarget(state,queue.length,spokenWords);
       await drainQueue(nextWords);
-     }else update('Reactions checked',{reason:[view.reason,extra.reason||'No additional natural reactions.'].filter(Boolean).join(' ')});
+     }else update('Reactions checked');
     }catch(e){
      checkRun(run);
      // Failed planning is non-fatal after successful initial replies. Generation errors still stop.

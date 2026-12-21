@@ -1,18 +1,26 @@
 # TurnFlow — AI Group Chat Director
 
-**SillyTavern extension by steeltape · v1.6.0 · Formerly Scene Director**
+**SillyTavern extension by steeltape · v1.7.0 · Formerly Scene Director**
 
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
 
 Works in **SillyTavern group chats**. Supports character cards, lorebook characters, occasional NPCs and fictional phone or text conversations.
 
-> **Required for automatic attendance** — [Set up your active preset](#required-preset-setup) before your first group turn. Copy the prompt into your own preset or select the bundled preset.
+> **No preset edit needed.** TurnFlow requests a [compact cast header](#compact-cast-header) by default. If your preset already provides one, switch off **Inject compact cast header**.
 
-[Install](#install) · [Preset setup](#required-preset-setup) · [First conversation](#first-conversation) · [Economy Mode](#economy-mode) · [Turn controls](#turn-controls) · [Scene attendance](#scene-attendance) · [Remote replies](#remote-replies) · [Dynamic NPCs](#dynamic-npcs) · [Writing and length](#writing-and-length) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Cast header](#compact-cast-header) · [First conversation](#first-conversation) · [Economy Mode](#economy-mode) · [Turn controls](#turn-controls) · [Scene attendance](#scene-attendance) · [Remote replies](#remote-replies) · [Dynamic NPCs](#dynamic-npcs) · [Writing and length](#writing-and-length) · [Troubleshooting](#troubleshooting)
 
 ## Install
 
 **One connection is enough.** TurnFlow uses your current model for planning and dialogue by default in both Standard and Economy Mode. Planning is a separate AI request and can use credits on the same connection. Calls and texts are fictional events inside your chat.
+
+### Updating from 1.6.1
+
+Replace the extension folder, reload SillyTavern and reopen your group chat. The new switch starts on in existing and new chats. If you already added the old README prompt or use the bundled Adaptive preset, turn it off in that chat to keep your original layout.
+
+### Updating from 1.6.0
+
+Replace the extension folder and reload. Your preset and chat settings stay the same. The planner and reaction check no longer request written explanations. The queue shows speaker progress and warnings.
 
 ### Updating from 1.5
 
@@ -24,14 +32,14 @@ Only install extension code from a source you trust. Back up your chats and pres
 
 ### Updating TurnFlow 1.4
 
-Stop the queue. Update the existing extension in place or replace the old folder with the extracted folder. Reload the page. Your settings carry over. Economy Mode starts off. Check the [required prompt](#required-preset-setup) for the Economy Mode header rule if upgrading an older preset. Back up custom edits first.
+Stop the queue. Update the existing extension in place or replace the old folder with the extracted folder. Reload the page. Your settings carry over. Economy Mode starts off. Review the [compact cast header](#compact-cast-header) setting. Back up custom edits first.
 
 ### Upgrading from Scene Director
 
 1. Stop any running queue. Move the old Scene Director folder **outside** SillyTavern's extension directories or uninstall the old extension. Check both personal and shared installations.
 2. Install TurnFlow using one method below. Never run both copies together.
 3. Reload SillyTavern and reopen the same group **and chat**. TurnFlow reads the original chat metadata and NPC defaults. Check attendance overrides, reply length and the enable switch. An existing chat may still use Medium even though new chats use Adaptive.
-4. Complete [Required preset setup](#required-preset-setup) for automatic scene attendance.
+4. Review [Compact cast header](#compact-cast-header).
 
 ### From a Git repository
 
@@ -51,49 +59,22 @@ Replace `<user-handle>` with the actual account folder, often `default-user`. Fo
 
 3. Refresh SillyTavern and check the extension list. If necessary, restart the server and reload the browser. For future ZIP updates, replace the installed folder with the new one.
 
-## Required preset setup
+## Compact cast header
 
-**For automatic scene attendance, your active preset must tell the AI to include both `Present:` and `Cast status:` in its replies.** Installing TurnFlow does not add these instructions to your preset. Choose one of the two methods below.
+In **TurnFlow → Turn settings**, use **Inject compact cast header**. This switch is saved per chat and works in Standard and Economy Mode.
 
-### A. Keep your own preset
-
-1. Back up your preset. Open the preset you actually use for group replies.
-2. Paste the entire block below into the **Main Prompt** or a separate enabled system prompt that runs on every group reply. If you already have a scene header, merge these rules into it so you get only one header.
-3. Check your group nudge and post-history instructions for conflicting rules such as “output dialogue only,” “show time and date only,” or “write every character’s reply.” Remove those conflicts, save your changes and keep the edited preset selected.
+- **On by default** — TurnFlow adds a short instruction to the replies it generates for cards and cardless NPCs. The first reply should show one line. Later speakers skip it unless the cast changes.
+- **Off** — Your preset controls the format and frequency. Use this with the bundled Adaptive preset or your own header. TurnFlow continues reading existing headers. Cardless NPCs use a separate prompt and receive no header instruction when off.
 
 ```text
-Write only for {{char}}. Never write another character’s reply or decide what {{user}} says, thinks or does. Keep actions brief and stop after your own turn.
-
-Start each new reply with one plain-text scene header. Replace the placeholders with current story facts. Preserve the exact English labels Present: and Cast status: and the pipe separators, even when the dialogue is in another language.
-
-[ time | date | phase | weather | location | Present: names | Cast status: exceptions ]
-
-List everyone physically here under Present, including the player if present. Use exact names separated by commas. Keep quiet people present. Do not add someone just because their name was mentioned.
-
-Under Cast status, use a name and state for each exception. Separate entries with semicolons. Use remote by phone or remote by text only for active connections. Keep remote people out of Present. Use idle for someone temporarily unavailable, entering for an arrival in progress, leaving during departure and absent once gone. If there are no exceptions, write Cast status: all present.
-
-Keep established facts until the scene changes. Never invent an arrival or call. Do not repeat the header when continuing a truncated message. When a TurnFlow header override is active, omit an unchanged header after the first one this round. If the scene changes, include the full updated header.
+[ 👥 Present: Rowan, Nora, Sage, Ada | 👤 Cast status: Finn remote by video; Ada idle ]
 ```
 
-### B. Use the included preset
+Keep physically present people in Present, including anyone idle in the room. Here Ada is asleep in the room. If no exceptions apply, use `Cast status: none`. Older full headers and `[ 👥 Present: Rowan, Nora | 👤 Remote: Finn ]` are also recognized.
 
-The bundled [TurnFlow - Adaptive.json](TurnFlow%20-%20Adaptive.json) contains the required instructions. Back up your current preset, import the JSON through the Chat Completion preset controls and select it. Skip the copy-and-paste step above. Check that its 16,384-token context and 1,200 response tokens fit your model.
-
-### Check your setup
-
-After your [first conversation](#first-conversation), check the first card reply for a header like this example. Substitute your own character names.
-
-```text
-[ 8:15 PM | Mon, Jun 8, 2026 | Night | Clear | Guild hall | Present: Rowan, Nora, Sage | Cast status: Finn remote by phone; Ada absent ]
-```
-
-Open **TurnFlow → Scene attendance** and look for **Synced from latest Present / Cast status header**. Confirm the names and states match. A clock and date alone cannot tell TurnFlow who is there. If you switch presets, make sure the new one includes these instructions too.
-
-**Manual alternative** — If you prefer to play without a visible header, set attendance yourself. Unmuted members initially count as present. Manual overrides persist until you switch them back to Auto.
+TurnFlow leaves saved presets and existing messages unchanged. Injection adds prompt tokens to the existing generation without making another API request. The model can still ignore the instruction or follow a conflicting preset. If two headers appear, turn off injection. If neither source provides attendance, set it manually under **Scene attendance**.
 
 ## First conversation
-
-Complete [Required preset setup](#required-preset-setup) first if you want TurnFlow to track the cast automatically.
 
 1. Create or open a group with at least two unmuted cards. For this example, use Nora and Sage or substitute your own names.
 2. In group settings, set **Reply Order → Manual** and **Group Generation Handling Mode → Swap Character Cards**. Turn off native **Auto-mode** and other automatic speaker tools such as Vocalia. TurnFlow handles the order.
@@ -114,7 +95,7 @@ Open **TurnFlow → Turn settings → Economy Mode** in each group chat where yo
 
 - **One planning request** can discover new NPCs and select speakers together. Saved NPC profiles are reused in this chat. The planner sees shorter excerpts for known lore entries. It can miss details in long entries. Review the queue when trying a smaller model.
 - **Selective reactions** apply in Automatic mode with Natural or Lively and follow-ups enabled. The extra check runs only if an eligible speaker remains, the limit allows it and someone names a remaining speaker or asks a recognized group question such as “Anyone else coming?” A mention can trigger a check without producing a reply. Subtle cues or group questions outside English may be missed. Initial speaker selection still considers spontaneous reactions.
-- **Fewer headers** means planning copies omit repeated scene headings. When the first header is present, TurnFlow asks later speakers to skip unchanged headers during that round. A change of location, time or attendance can still warrant an update. This depends on model compliance. Saved messages are never rewritten. Use the bundled preset or add “When a TurnFlow header override is active, omit an unchanged header” to your own header rules.
+- **Shorter planning history** omits repeated scene headings from planning copies. The compact header switch works independently of Economy Mode.
 - **Optional lower-cost planner** uses a saved SillyTavern Connection Manager profile. Choose a profile with a model that can return JSON. The profile handles the combined plan and any follow-up check. Cards and virtual NPCs still use your current model. Profile selection is saved per chat in extension settings. Choose only a provider you trust with recent chat, character details and relevant lore. TurnFlow does not compare prices or change your active connection.
 
 Only save another profile if you want a different planning model. If the planning service is missing, the profile is unavailable or JSON fails, select **Current model** and run the last turn. There is no automatic paid planning retry. A recognized direct call can still get a dialogue reply. Use standard mode if a model struggles with combined JSON.
@@ -151,7 +132,7 @@ Each speaker gets at most one TurnFlow reply per user turn. To get an exact line
 
 ## Scene attendance
 
-Without a header, unmuted group members initially count as present. Set attendance manually or let your preset maintain a visible scene header. TurnFlow reads the **Present:** and **Cast status:** fields. The other fields help maintain story continuity.
+Without a header, unmuted group members initially count as present. Use the compact header, your preset or manual overrides. TurnFlow reads the **Present:** and **Cast status:** fields. The other fields help maintain story continuity.
 
 ```text
 [ 🕰️ 8:15 PM | 🗓️ Mon, Jun 8, 2026 | ☀️ Night | 🌦️ Clear, 18°C | 📍 Guild hall | 👥 Present: Rowan, Nora, Sage, Ada | 👤 Cast status: Finn remote by phone; Ada idle ]
@@ -225,13 +206,24 @@ TurnFlow uses SillyTavern's configured model connection. Recent messages, card d
 
 ## Troubleshooting
 
+### Test the planner
+
+Open **TurnFlow → Turn settings → Economy Mode**. Choose the intended planning profile and press **Test planner** while the chat is idle. This sends one short JSON exercise through the selected planning route. TurnFlow supplies no chat history or character profiles in the sample. No chat message is created. The request may cost credits. Try **Current model** separately to compare.
+
+- **Test passed** means a short request worked. A full plan can still exceed the model’s context or output limit.
+- **HTTP 502** means a gateway failed to obtain a usable upstream response. Check the SillyTavern server terminal and the model server at the same time. Confirm the saved profile has the intended API type, endpoint, model and an existing preset. Try that profile directly in SillyTavern.
+- **Received text but no complete JSON** means the model returned text. Check instruction formatting, reasoning output and truncation.
+- **API request failed** can be all SillyTavern exposes. On desktop, open Developer Tools → Network → Fetch/XHR before testing. Inspect the generation request’s status and Response tab. A status labeled “Observed during request” is a browser timing hint and may belong to another extension.
+
+The test reports available errors without saving a diagnostic log. Review messages for private information before sharing. Never post API keys, request headers or chat payloads.
+
 | Symptom | What to check |
 | --- | --- |
 | No bar or only a shadow on Android | Open a group, close the keyboard and try Extensions → Open TurnFlow. Check for duplicate installs, reload the tab and test with the default theme and custom CSS disabled. Clear cached assets if old styles persist. |
 | Nothing happens after sending | Check the enable switch, API connection, Manual reply order and Swap Character Cards. Open Response queue for warnings. In Review mode, confirm the queue. |
 | Only one or two people speak | Check mute, attendance and the speaker limit. Try Lively for more reactions or Review for a specific lineup. Run last turn skips prior speakers. |
 | A character speaks under another name | Stop the queue, remove the wrong message and check card names, group membership, generation mode and competing extensions. Remove prompts that tell one card to write every role. |
-| Header missing or stale | Check the [required prompt](#required-preset-setup), selected preset and group nudge. Correct the latest header or use a manual attendance override. Clear the override when automatic tracking should resume. |
+| Header missing or stale | Check [Inject compact cast header](#compact-cast-header), your preset and group nudge. Correct the latest header or use a manual attendance override. Clear the override when automatic tracking should resume. |
 | Remote speaker missing | Name the recipient directly. Check that the card is in the group or the NPC has been discovered. Check overrides and use Remote reply if available. |
 | NPC missing or duplicated | Check enabled books, entry keywords, aliases and NPC switches. Try the exact profile name. Mark obsolete NPCs absent and forget them. |
 | Reply ends halfway | Check output tokens, stopping strings and provider limits. Continue or regenerate the affected card reply in SillyTavern. Run last turn will skip a nonempty reply. |
@@ -257,6 +249,7 @@ node participation.test.mjs
 node mobile.test.mjs
 node economy.test.mjs
 node channels.test.mjs
+node diagnostic.test.mjs
 ```
 
 Tests exercise attendance, speaker identity, direct contact, NPC discovery, participation, reply targets and a simulated mobile viewport. Before publishing, repeat the first conversation with a connected model and open the panel on a physical phone.

@@ -58,3 +58,23 @@ assert.deepEqual(prioritizeContacts({queue:['2.png'],states:absent},roster,absen
 assert.deepEqual(prioritizeContacts({queue:['2.png'],states:absent},roster,absent,{'6.png':'absent'},contacts,8).queue,['2.png']);
 assert.deepEqual(prioritizeContacts({queue:['2.png'],states:absent},roster.map(c=>c.id==='6.png'?{...c,muted:true}:c),absent,{},contacts,8).queue,['2.png']);
 console.log('Direct remote call regression, text contact, no phantom remote, limit and override tests passed.');
+{
+ const {headerRule}=await import('./economy.mjs');
+ const {npcReplyPrompt}=await import('./npc.mjs');
+ const user={is_user:true,mes:'Hi.'};
+ const first={mes:'[ 👥 Present: Nora, Sage | 👤 Cast status: Otto remote by video; Finn idle ]\nHi.'};
+ const hdr=latestHeader([user,first]);
+ const s=readAttendance(hdr,roster);
+ assert.equal(s['4.png'],'remote');assert.equal(s['6.png'],'idle');
+ const alias=latestHeader([{mes:'[ 👥 Present: Nora | 👤 Remote: Otto, Finn ]'}]);
+ const a=readAttendance(alias,roster);assert.equal(a['4.png'],'remote');assert.equal(a['6.png'],'remote');
+ assert.match(headerRule([user,first,user],2,true),/compact cast line/);
+ assert.match(headerRule([user,first],0,true),/skip the header/);
+ assert.equal(headerRule([user,first],0,false),'');
+ for(const mode of [true,false]){
+  const prompt=npcReplyPrompt({npc:{name:'Clerk'},override:headerRule([user],0,mode),chat:[user],roster:[],words:35});
+  assert.equal(prompt.prompt.includes('compact cast line'),mode);
+  assert.ok(!prompt.prompt.includes('all seven fields'));
+ }
+ console.log('Compact and legacy attendance parsing and NPC prompts passed.');
+}

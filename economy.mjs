@@ -1,4 +1,4 @@
-import {named,makePrompt} from './core.mjs';
+import {named,makePrompt,latestHeader} from './core.mjs';
 import {NPC_LIMIT,validateDiscovery} from './npc.mjs';
 
 // Remove only scene metadata from planning copies. Never edit saved chat.
@@ -16,10 +16,13 @@ export function needsReaction(messages,candidates,cast){
    /\b(anyone|anybody|everyone|all of you|you all|you guys|the rest of you)\b[^?？]{0,110}[?？]/iu.test(text);
  });
 }
-export function headerRule(chat,index,economy){
- if(!economy)return '';
- const sent=chat.slice(index+1).some(m=>!m.is_user&&!m.is_system&&prose(m.mes)!==String(m.mes??''));
- return sent?'TurnFlow header override: a scene header is already present in this round. Omit it and begin with your reply unless location, time or cast meaningfully changes. If changed, give the complete updated header.':'';
+export function headerRule(chat,index,enabled){
+ if(!enabled)return '';
+ const sent=latestHeader(chat.slice(index+1).filter(m=>!m.is_user&&!m.is_system));
+ const format='[ 👥 Present: names | 👤 Cast status: exceptions ]';
+ const details=' Replace placeholders with exact names. Present lists only people physically here, including the player if present. Separate exceptions with semicolons: name remote by phone/video/text, name idle, name entering, name leaving, or none. Omit absent people. Active remote participants can speak from elsewhere. No clock or other fields. Then write your own reply.';
+ if(sent?.present&&sent.cast)return 'TurnFlow header override: skip the header and go directly to your reply unless attendance changes. Only if it changes, start with one updated line '+format+details;
+ return 'Start with exactly one compact cast line '+format+details;
 }
 
 export function combinedPlan(opts,state,userName){
@@ -60,16 +63,64 @@ export function profiles(c){
 }
 export function profileKey(key){return 'chat:'+key;}
 export function plannerId(c,key){return c.extensionSettings?.turnFlowPlanners?.[profileKey(key)]||'';}
-export async function requestPlan(c,key,state,request,length){
+async function sendPlan(c,key,state,request,length){
  const id=state.economy&&plannerId(c,key);
  const {systemPrompt,prompt}=request;
- if(!id)return c.generateRaw({systemPrompt,prompt,responseLength:length,trimNames:false});
+ if(!id)return unwrap(await c.generateRaw({systemPrompt,prompt,responseLength:length,trimNames:false}));
  if(!profiles(c).some(p=>p.id===id))throw Error('Planning profile unavailable. Select a different profile in TurnFlow.');
  const service=c.ConnectionManagerRequestService??(await import('/scripts/extensions/shared.js')).ConnectionManagerRequestService;
  if(!service?.sendRequest)throw Error('Planning profiles unavailable on this build. Select Current model.');
  const messages=[{role:'system',content:systemPrompt},{role:'user',content:prompt}];
  const result=await service.sendRequest(id,messages,length,{stream:false,extractData:true});
- const text=typeof result==='string'?result:result?.content??result?.choices?.[0]?.message?.content??result?.choices?.[0]?.text;
- if(typeof text!=='string'||!text.trim())throw Error('Planning profile returned no text. Check the connection or choose Current model.');
+ return unwrap(result);
+}
+function unwrap(result){
+ if(result?.error||result?.ok===false||Number(result?.status)>=400)throw result;
+ const text=typeof result==='string'?result:result?.content??result?.choices?.[0]?.message?.content??result?.choices?.[0]?.text??result?.results?.[0]?.text??result?.text;
+ if(typeof text!=='string'||!text.trim())throw Error('No generated text returned. Check the profile and API type.');
  return text;
+}
+export function diagnostic(error,start){
+ const detail=error?.error??error?.response?.data?.error??error;
+ const status=Number(error?.status??error?.response?.status??detail?.status);
+ const code=detail?.code??error?.cause?.code??error?.code;
+ const msg=String(detail?.message??(typeof detail==='string'?detail:error?.message??error?.statusText??'API request failed'))
+  .replace(/https?:\/\/[^\s]+/gi,'[URL removed]')
+  .replace(/(?:bearer\s+|sk-)[^\s"']+/ig,'[credential removed]')
+  .replace(/(api[_ -]?key|authorization|password|secret|token)["']?\s*[:=]\s*["']?[^\s,"']+/gi,'[credential removed]')
+  .split(/[\r\n]/)[0].slice(0,240);
+ const bits=[];
+ if(status>=400&&status<600)bits.push('HTTP '+status);
+ if(code&&/^[A-Za-z0-9_-]{1,40}$/.test(code))bits.push(String(code));
+ bits.push(msg);
+ // A timing entry is only a hint. Other extensions may have requests in flight.
+ const rows=globalThis.performance?.getEntriesByType?.('resource')??[];
+ const recent=rows.filter(r=>r.startTime>=start&&/\/api\/backends\/(chat-completions|text-completions)\/generate(?:\?|$)/.test(r.name)&&r.responseStatus>=400);
+ if(recent.length===1){
+  const r=recent[0];
+  bits.push('Observed during request: '+(r.name.includes('/chat-completions/')?'Chat Completions':'Text Completions')+' HTTP '+r.responseStatus);
+ }
+ if(bits.some(b=>b.includes('502')))bits.push('Bad gateway. Check the SillyTavern terminal and the upstream server.');
+ return bits.join(' · ');
+}
+export async function requestPlan(c,key,state,request,length){
+ const start=globalThis.performance?.now?.()??Infinity;
+ const id=state.economy&&plannerId(c,key);
+ const name=id?(profiles(c).find(p=>p.id===id)?.name||'Saved profile'):'Current model';
+ try{
+  const text=await sendPlan(c,key,state,request,length);
+  const a=text.indexOf('{'), b=text.lastIndexOf('}');
+  let data;
+  try{data=JSON.parse(text.slice(a,b+1));}
+  catch{throw Error('Received text but no complete JSON plan. Check output length and instruction format.');}
+  if(data?.error)throw data;
+  if(!Array.isArray(data?.speakers))throw Error('Received JSON without a speakers array. Check model instructions.');
+  return text;
+ }catch(e){throw Error('Planner ['+name+'] · '+diagnostic(e,start));}
+}
+export async function testPlanner(c,key,state){
+ const sample={systemPrompt:'Return only the requested JSON object. No commentary.',prompt:'Return exactly {"speakers":["demo"],"updates":[]}'};
+ const text=await requestPlan(c,key,state,sample,128);
+ const data=JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1));
+ return data.speakers.length===1&&data.speakers[0]==='demo'?'Test passed. Received the expected JSON.':'Connected. JSON received, but the speaker selection differed from the test.';
 }

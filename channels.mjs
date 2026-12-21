@@ -134,7 +134,7 @@ export function channelNote(links,id,action){
  const rules=' Fictional connections: '+JSON.stringify(all)+'. Never move remote people into the room. Local characters cannot hear private remote speech or see private texts. They may react to shared audio or messages shown to them. Nobody answers for the player.';
  if(!link)return rules;
  if(link.pending)return rules+' Describe only an incoming '+link.channel+' call from you. Leave accepting it to the player. No conversation yet.';
- return rules+' You are remote by '+link.channel+'. '+(action==='initiate'||(action==='incoming'&&link.channel==='message')?'Initiate the contact in your own voice.':'Respond naturally through that channel.')+' For messages, write the actual message. For calls, speak as yourself. Keep Cast status accurate.';
+ return rules+' You are remote by '+link.channel+'. '+(action==='initiate'||(action==='incoming'&&link.channel==='message')?'Initiate the contact in your own voice.':'Respond naturally through that channel.')+' For messages, write the actual message. For calls, speak as yourself.';
 }
 export function finishLink(text,link){
  return link&&ended(String(text).replace(/\[[^\]]*Present:[^\]]*\]/ig,''),link.channel);

@@ -117,3 +117,17 @@ response={speakers:[],npcs:[{name:'Receptionist',source:'minor',status:'remote',
 await run();assert.deepEqual(calls,['plan','virtual']);
 assert.equal(Object.values(c.chatMetadata.sceneDirectorV1.links)[0].channel,'message');
 console.log('Single-connection call lifecycle and remote cardless text passed.');
+// Header injection defaults on in existing chats and can be disabled independently.
+for(const economy of [false,true]){
+ reset(economy);await run();
+ assert.match(notes[0],/exactly one compact cast line/);
+ assert.match(notes[1],/skip the header/);
+ const box=field('Inject compact cast header');
+ assert.equal(box.checked,true);
+ box.checked=false;box.events.change();
+ assert.equal(c.chatMetadata.sceneDirectorV1.compactHeader,false);
+ c.chat.push({is_user:true,mes:'One more question.'});notes=[];await run();
+ assert.equal(notes.length,2);
+ assert.ok(notes.every(n=>!n.includes('compact cast line')&&!n.includes('header override')));
+}
+console.log('Per-chat compact header on and off passed for both planning modes.');
