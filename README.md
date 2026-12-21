@@ -1,5 +1,8 @@
 # TurnFlow — AI Group Chat Director
 
+<img width="1734" height="907" alt="TurnFlow Tavern Group Chat" src="https://github.com/user-attachments/assets/835cd6fb-9d07-449e-930b-86723c31b2a0" />
+
+
 **SillyTavern extension by steeltape · v1.4.0 · Formerly Scene Director**
 
 <img width="1081" height="914" alt="Screenshot 2026-12-21 145425" src="https://github.com/user-attachments/assets/dc8543b7-b350-4f10-9145-483e909e38a7" />
