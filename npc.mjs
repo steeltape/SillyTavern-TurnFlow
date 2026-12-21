@@ -51,7 +51,7 @@ export function loreEntries(books,scene){
 }
 export function mergeRoster(cards,npcs,settings){
  const existing=new Set(cards.flatMap(c=>[norm(c.name),norm(c.name.split(/\s+/)[0])]));
- return [...cards,...(npcs??[]).filter(c=>c&&basicName(c.name)&&!existing.has(norm(c.name))&&(c.source==='lore'?settings.loreNPCs:settings.minorNPCs)).slice(0,NPC_LIMIT).map(c=>({...c,id:npcId(c.name),virtual:true,muted:false}))];
+ return [...cards,...(npcs??[]).filter(c=>c&&basicName(c.name)&&!existing.has(norm(c.name))&&(c.source==='lore'?settings.loreNPCs:settings.minorNPCs)).slice(0,NPC_LIMIT).map(c=>({...c,id:npcId(c.name),name:concrete(c.name,c.description),virtual:true,muted:false}))];// saved placeholders show their role; the id stays
 }
 export function discoveryPrompt({chat,roster,lore,settings,userName,userIndex}){
  const header=latestHeader(chat);
