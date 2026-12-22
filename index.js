@@ -1,12 +1,13 @@
 import {direct,withChannels,route,channelNote,endedBy,reconcile} from './channels.mjs';
-import {tidyHeader,combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
-import {INITIATIVE,stripEcho,lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
+import {prose,tidyHeader,combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
+import {ONE_VOICE,stripEcho,lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
 import {NPC_LIMIT,bookNames,loreEntries,mergeRoster,discoveryPrompt,validateDiscovery,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
+import {keepOwnVoice} from './voice.mjs';
 const KEY='sceneDirectorV1', INJECTION='turnflow-speaker';
 const ctx=()=>globalThis.SillyTavern?.getContext?.();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const clone=x=>JSON.parse(JSON.stringify(x));
-let root,bar,activeRun=null,view={phase:'Ready',queue:[],completed:[],reason:'',error:'',chatKey:''},lastEvent='',panelOpen=false,attached=false,previewResolver=null;
+let root,bar,activeRun=null,view={phase:'Ready',queue:[],completed:[],reason:'',error:'',chatKey:''},lastEvent='',panelOpen=false,reviewFocus=false,attached=false,previewResolver=null;
 const fallback=new Map();
 let probe={};
 async function checkPlanner(s,st,id){
@@ -183,7 +184,9 @@ function render(){
  root.append(attendance);
  root.append(btn('Clear manual overrides',()=>change(s,x=>x.overrides={}), 'sd-btn sd-secondary'));
  if(st.npcs.length&&!running)root.append(btn('Forget absent dynamic NPCs',()=>change(s,x=>{const absent=new Set(a.roster.filter(c=>c.virtual&&c.status==='absent').map(c=>c.id));x.npcs=x.npcs.filter(c=>!absent.has(c.id));for(const id of absent){delete x.attendance[id];delete x.overrides[id];}}),'sd-btn sd-secondary'));
- root.append(title('Response queue'));
+ const queueTitle=title('Response queue');root.append(queueTitle);
+ // When Review opens the panel, bring the queue into view once instead of leaving the panel at the top.
+ if(reviewFocus&&previewResolver){reviewFocus=false;requestAnimationFrame(()=>queueTitle.scrollIntoView?.({block:'start',behavior:'smooth'}));}
  const stateLine=el('div',v.phase,'sd-status');stateLine.setAttribute('role','status');stateLine.setAttribute('aria-live','polite');root.append(stateLine);
  if(v.reason)root.append(el('p',v.reason,'sd-note'));
  if(v.error)root.append(el('div',v.error,'sd-warning'));
@@ -275,7 +278,9 @@ async function triggerVirtual(run,live,npc,current,words,contact){
  const now=session();
  if(now.chat.length!==before||busyNative())throw Error('Chat changed while the NPC was thinking. No NPC reply was inserted.');
  const earlier=recentReplies(now.chat,now.chat.length);
- const message=npcMessage(npc,tidyHeader(stripEcho(raw,earlier),earlier,run.compactHeader));
+ const voice=ownVoice(run,tidyHeader(stripEcho(raw,earlier),earlier,run.compactHeader),npc.name,now.roster);
+ const message=npcMessage(npc,voice.text);
+ if(voice.removed.length)message.extra.turnflowRemoved=voice.removed;
  now.chat.push(message);
  const messageIndex=now.chat.length-1;
  add(message);
@@ -330,24 +335,41 @@ async function triggerSpeaker(run,id,words){
  console.debug('[TurnFlow] Forced card:',target.name,'characterId:',target.characterId,'avatar:',target.id);
  // The card itself owns identity. Do not force a different name in the model prompt.
  if(run.compactHeader&&!inject)throw Error('SillyTavern cannot inject a cast header on this build. Turn off Inject compact cast header to use your preset.');
- if(inject)inject(INJECTION,'Portray only the currently active character card, {{char}}. Never impersonate another NPC or the user. '+lengthRule(words)+' '+INITIATIVE+' Minimal action and no unnecessary internal monologue. No routing tags, speaker labels or extra character responses. Follow the story and active character card. End after your own turn. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action)+' '+headerRule(live.chat,run.userIndex,run.compactHeader),1,0,false,0);
+ const note=inject?'Portray only the currently active character card, {{char}}. '+ONE_VOICE+' '+lengthRule(words)+' No routing tags, speaker labels or extra character responses. Follow the active preset and character card for style and story. End after your own turn. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action)+' '+headerRule(live.chat,run.userIndex,run.compactHeader):'';
+ inject?.(INJECTION,note,1,0,false,0);
  try{
+  // A blank reply means the model had nothing to say as this character (or ran out of response length).
+  // It is removed and the speaker skipped. No retry: forcing a second try produced replies in another
+  // character's voice and costs a request.
+  for(let attempt=0;attempt<1;attempt++){
   await generate('normal',{force_chid:target.characterId,automatic_trigger:true});
-  const deadline=Date.now()+120000;
+  const deadline=Date.now()+120000;let blankSince=0,blank=false;
   while(Date.now()<deadline){
    checkRun(run);
    const now=session();
-   const messages=now.chat.slice(before).filter(m=>!m.is_user&&!m.is_system&&String(m.mes??'').trim());
+   const fresh=now.chat.slice(before).filter(m=>!m.is_user&&!m.is_system);
+   const messages=fresh.filter(m=>prose(m.mes).trim());
+   if(!messages.length&&fresh.length&&!busyNative()){
+    blankSince||=Date.now();
+    if(Date.now()-blankSince>1500){blank=true;break;}
+   }
    if(messages.length&&!busyNative()){
     if(messages.length!==1)throw Error('Unexpected multiple replies. Queue stopped; check native Auto-mode or other directors.');
     if(!speakerMatches(messages[0],target))throw Error('SillyTavern generated under '+String(messages[0].name??'unknown')+' instead of '+target.name+' (card ID '+target.characterId+'). Queue stopped. Remove the incorrect reply manually before retrying; verify other directors are disabled.');
     if(/^\s*\[character\s*=|\[parameters\]/im.test(String(messages[0].mes)))throw Error('Legacy Vocalia tags detected. Disable Vocalia and use the included ordinary-dialogue preset.');
-    await cleanEcho(now,now.chat.indexOf(messages[0]),run.compactHeader);
+    await cleanEcho(now,now.chat.indexOf(messages[0]),run.compactHeader,run);
     return {skipped:false};
    }
    await sleep(200);
   }
-  throw Error('Timed out waiting for '+c.name+'; queue stopped to avoid duplicate replies.');
+  if(!blank)throw Error('Timed out waiting for '+c.name+'; queue stopped to avoid duplicate replies.');
+  const now=session(),thought=now.chat.slice(before).some(m=>m.extra?.reasoning);
+  const why=target.name+' returned an empty reply'+(thought?' after reasoning. The reasoning likely used the whole response length; raise Max Response Length (tokens) in the preset':'');
+  if(typeof now.c.deleteLastMessage!=='function')throw Error(why+'. Queue stopped.');
+  while(session().chat.length>before)await session().c.deleteLastMessage();
+  run.warning=[run.warning,why+' and was skipped.'].filter(Boolean).join(' ');
+  return {skipped:true};
+  }
  }finally{if(inject)inject(INJECTION,'',1,0,false,0);}
 }
 function recentReplies(chat,end){
@@ -356,12 +378,24 @@ function recentReplies(chat,end){
  return out;
 }
 // Remove lines a model copied from the previous speakers into the start of a new reply.
-async function cleanEcho(s,index,compact){
+// Remove speech written for other cast members. If nothing of the speaker's own is left, keep the reply and warn.
+function ownVoice(run,text,name,roster){
+ const r=keepOwnVoice(text,name,roster.map(c=>c.name).filter(n=>norm(n)!==norm(name)));
+ if(!r.removed.length)return {text,removed:[]};
+ if(!prose(r.text).trim()){
+  run.warning=[run.warning,name+' seems to have replied as someone else. Swipe or delete that reply.'].filter(Boolean).join(' ');
+  return {text,removed:[]};
+ }
+ return r;
+}
+async function cleanEcho(s,index,compact,run){
  const msg=s.chat[index];if(!msg)return;
  const earlier=recentReplies(s.chat,index);
- const fixed=tidyHeader(stripEcho(msg.mes,earlier),earlier,compact);
+ const voice=ownVoice(run,tidyHeader(stripEcho(msg.mes,earlier),earlier,compact),msg.name,s.roster),fixed=voice.text;
  if(fixed===msg.mes)return;
  msg.mes=fixed;
+ // Kept in the chat file for recovery only. SillyTavern does not send it to the model.
+ if(voice.removed.length)msg.extra={...msg.extra,turnflowRemoved:voice.removed};
  if(Array.isArray(msg.swipes)&&Number.isInteger(msg.swipe_id))msg.swipes[msg.swipe_id]=fixed;
  try{
   if(typeof s.c.updateMessageBlock==='function')s.c.updateMessageBlock(index,msg);
@@ -448,7 +482,7 @@ async function runTurn(s,index,manual=false,forced=null){
   const allowReactions=!forced&&state.mode==='auto'&&state.participation!=='reserved'&&state.reactionCheck;
   if(!view.queue.length&&state.mode!=='review'&&!(allowReactions&&already.size)){update('Waiting for you',{reason:view.reason||'Nobody needs to speak.'});return;}
   if(state.mode==='review'&&!forced){
-   panelOpen=true;update('Review the speaker queue');
+   panelOpen=true;reviewFocus=true;update('Review the speaker queue');
    const proceed=await new Promise(resolve=>{previewResolver=resolve;render();});
    if(!proceed){
     state.links=previousLinks;state.attendance=previousAttendance;state.ended=previousEnded;save(live,state);
@@ -517,7 +551,7 @@ async function runTurn(s,index,manual=false,forced=null){
     }
    }
   }
-  update('Waiting for you');
+  update('Waiting for you',run.warning?{reason:[view.reason,run.warning].filter(Boolean).join(' ')}:{});
  }catch(e){if(manual&&!panelOpen&&!run.cancelled&&session()?.key===s.key)toast('Turn stopped. Open TurnFlow for details.');update(run.cancelled?'Stopped':'Stopped — check error',{error:run.cancelled?'':String(e.message??e)});}
  finally{previewResolver=null;activeRun=null;render();}
 }

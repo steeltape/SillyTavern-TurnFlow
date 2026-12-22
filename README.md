@@ -182,11 +182,11 @@ The model may misread pronouns, timing or who can hear a conversation. Direct En
 
 ## Dynamic NPCs
 
-All three options start enabled unless you change the defaults.
+Lorebook characters and cardless minor NPCs start enabled. Contextual NPC entrances starts off. You can change these defaults.
 
 - **Lorebook characters** looks for relevant profiles in available World Info books. Give the entry a clear name, matching keywords, a short personality and enough context to know where the person is. Mention the name in the scene.
 - **Cardless minor NPCs** lets the model play roles such as a receptionist, physician, salesperson, board member or guild master. Try “I walk up to the guild receptionist and ask about the missing caravan.”
-- **Contextual NPC entrances** allows plausible new arrivals during discovery. Turn it off to keep tighter control over who appears. Turn off both discovery sources for a cards-only group.
+- **Contextual NPC entrances** allows plausible new arrivals during discovery. Leave it off to let only your preset, model and messages bring people in. Turn off both discovery sources for a cards-only group.
 
 Use **Use NPC options as global defaults** to apply those three choices to chats without saved choices. Existing chat settings take precedence. **Forget absent dynamic NPCs** removes absent virtual profiles from the roster and leaves chat messages intact.
 
@@ -244,7 +244,7 @@ Stop the queue and turn off **Enable for this chat**. Restore your preferred Sil
 
 ## Repository and tests
 
-For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs`, `channels.mjs`, `economy.mjs` and `style.css` together. Include the README, bundled preset and the `tests` folder. A ZIP alone at the repository root will not work with the extension installer.
+For Git installation, put the **contents** of the extracted folder at the repository root. Keep `manifest.json`, `index.js`, `core.mjs`, `npc.mjs`, `channels.mjs`, `economy.mjs`, `voice.mjs` and `style.css` together. Include the README, bundled preset and the `tests` folder. A ZIP alone at the repository root will not work with the extension installer.
 
 Run the following from the project folder with Node.js 24 (the Economy test uses module hooks).
 
@@ -257,6 +257,7 @@ node tests/economy.test.mjs
 node tests/channels.test.mjs
 node tests/diagnostic.test.mjs
 node tests/remote.test.mjs
+node tests/voice.test.mjs
 ```
 
 Tests exercise attendance, speaker identity, direct contact, NPC discovery, participation, reply targets and a simulated mobile viewport. Before publishing, repeat the first conversation with a connected model and open the panel on a physical phone.
