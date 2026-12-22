@@ -1,5 +1,5 @@
 import {direct,withChannels,route,channelNote,endedBy,reconcile} from './channels.mjs';
-import {combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
+import {tidyHeader,combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
 import {INITIATIVE,stripEcho,lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
 import {NPC_LIMIT,bookNames,loreEntries,mergeRoster,discoveryPrompt,validateDiscovery,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
 const KEY='sceneDirectorV1', INJECTION='turnflow-speaker';
@@ -274,7 +274,8 @@ async function triggerVirtual(run,live,npc,current,words,contact){
  checkRun(run);
  const now=session();
  if(now.chat.length!==before||busyNative())throw Error('Chat changed while the NPC was thinking. No NPC reply was inserted.');
- const message=npcMessage(npc,stripEcho(raw,recentReplies(now.chat,now.chat.length)));
+ const earlier=recentReplies(now.chat,now.chat.length);
+ const message=npcMessage(npc,tidyHeader(stripEcho(raw,earlier),earlier,run.compactHeader));
  now.chat.push(message);
  const messageIndex=now.chat.length-1;
  add(message);
@@ -341,7 +342,7 @@ async function triggerSpeaker(run,id,words){
     if(messages.length!==1)throw Error('Unexpected multiple replies. Queue stopped; check native Auto-mode or other directors.');
     if(!speakerMatches(messages[0],target))throw Error('SillyTavern generated under '+String(messages[0].name??'unknown')+' instead of '+target.name+' (card ID '+target.characterId+'). Queue stopped. Remove the incorrect reply manually before retrying; verify other directors are disabled.');
     if(/^\s*\[character\s*=|\[parameters\]/im.test(String(messages[0].mes)))throw Error('Legacy Vocalia tags detected. Disable Vocalia and use the included ordinary-dialogue preset.');
-    await cleanEcho(now,now.chat.indexOf(messages[0]));
+    await cleanEcho(now,now.chat.indexOf(messages[0]),run.compactHeader);
     return {skipped:false};
    }
    await sleep(200);
@@ -355,9 +356,10 @@ function recentReplies(chat,end){
  return out;
 }
 // Remove lines a model copied from the previous speakers into the start of a new reply.
-async function cleanEcho(s,index){
+async function cleanEcho(s,index,compact){
  const msg=s.chat[index];if(!msg)return;
- const fixed=stripEcho(msg.mes,recentReplies(s.chat,index));
+ const earlier=recentReplies(s.chat,index);
+ const fixed=tidyHeader(stripEcho(msg.mes,earlier),earlier,compact);
  if(fixed===msg.mes)return;
  msg.mes=fixed;
  if(Array.isArray(msg.swipes)&&Number.isInteger(msg.swipe_id))msg.swipes[msg.swipe_id]=fixed;

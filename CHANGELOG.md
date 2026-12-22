@@ -5,6 +5,8 @@
 ### Added
 - **Time and date in the compact header.** With **Inject compact cast header** on, the header line is now `[ 🕰️ time | 🗓️ date | 👥 Present | 👤 Cast status ]`. The model continues the clock from the previous header and advances it only as story time passes. Still one line per round, with no extra request.
 - **One header per round with your preset's header too.** With **Inject compact cast header** off, every reply used to repeat the preset's header. Now the first speaker writes it and later speakers in the same round skip it, unless someone arrives, leaves, or a call or text starts or ends. TurnFlow adds no header format of its own in this mode.
+- **One header per round is enforced after generation.** Some presets tell every reply to write the header, which overrode the skip instruction. TurnFlow now removes a header from a later reply in the same round when attendance hasn't changed. Name order, first names, and "none" versus "all present" don't count as changes. A header showing a real change (someone arriving, leaving, a call starting or ending) is kept. A reply is never emptied.
+- **Compact header stays compact.** With **Inject compact cast header** on, extra fields a preset adds (weather, location, day phase) are trimmed to time, date, Present and Cast status. With it off, your preset's fields are left as they are.
 
 ### Changed
 - **Story progress without you pushing it.** Two changes:

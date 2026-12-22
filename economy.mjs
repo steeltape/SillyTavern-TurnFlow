@@ -1,4 +1,4 @@
-import {named,makePrompt,latestHeader} from './core.mjs';
+import {named,makePrompt,latestHeader,norm} from './core.mjs';
 import {NPC_LIMIT,validateDiscovery} from './npc.mjs';
 
 // Remove only scene metadata from planning copies. Never edit saved chat.
@@ -124,4 +124,27 @@ export async function testPlanner(c,key,state){
  const text=await requestPlan(c,key,state,sample,128);
  const data=JSON.parse(text.slice(text.indexOf('{'),text.lastIndexOf('}')+1));
  return data.speakers.length===1&&data.speakers[0]==='demo'?'Test passed. Received the expected JSON.':'Connected. JSON received, but the speaker selection differed from the test.';
+}
+
+// One header per round, whatever the preset says. Runs on each reply after it is generated.
+// A header that repeats the round's earlier attendance is removed. With TurnFlow's compact header on,
+// extra fields (weather, location...) are trimmed to time, date, Present and Cast status.
+const HEADER=/^\s*\**\s*\[(?=[^\]]*\b(?:Present|Cast\s+status)\s*:)[^\]]*\]\**[ \t]*\n?/iu;
+function attendanceKey(h){
+ const names=String(h?.present??'').split(/[,;&]|\band\b/i).map(x=>norm(x).split(/\s+/)[0]).filter(Boolean);
+ const cast=norm(h?.cast??'').replace(/^(?:none|all present|n\/a|-)$/,'');
+ return [...new Set(names)].sort().join(',')+'|'+cast;
+}
+export function tidyHeader(text,earlier=[],compact=false){
+ text=String(text??'');
+ const m=HEADER.exec(text);if(!m)return text;
+ const rest=text.slice(m[0].length).replace(/^\s+/,'');
+ const own=latestHeader([{mes:m[0]}]);
+ const prev=earlier.map(t=>latestHeader([{mes:String(t??'')}])).find(Boolean);
+ if(prev&&own&&rest&&attendanceKey(prev)===attendanceKey(own))return rest;
+ if(!compact)return text;
+ const fields=m[0].trim().replace(/^\**\s*\[|\]\**$/g,'').split('|').map(x=>x.trim()).filter(Boolean);
+ const keep=fields.filter(x=>/🕰|🗓|\b(?:Present|Cast\s+status|Remote)\s*:/iu.test(x)||/^\d{1,2}:\d{2}/.test(x));
+ if(!keep.length||keep.length===fields.length)return text;
+ return '[ '+keep.join(' | ')+' ]\n'+rest;
 }
