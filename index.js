@@ -102,7 +102,7 @@ function title(t){return el('h3',t,'sd-section');}
 function toast(msg){globalThis.toastr?.warning?.(msg,'TurnFlow');}
 function update(phase,more={}){view={...view,phase,...more};render();}
 function cancel(){
- if(activeRun){activeRun.cancelled=true;previewResolver?.(false);previewResolver=null;update('Stopping after current request');}
+ if(activeRun){activeRun.cancelled=true;activeRun.next=false;previewResolver?.(false);previewResolver=null;update('Stopping after current request');}
 }
 function fitPanel(){
  if(!root||root.hidden)return;
@@ -141,7 +141,7 @@ function render(){
  if(pending)bar.append(btn('Continue queue',continueQueue,'sd-mini sd-go'),btn('Stop queue',stopPaused,'sd-mini'));
  else bar.append(btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
  root.replaceChildren();
- const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.8.1','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
+ const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.8.2','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
  const sub=el('div',undefined,'sd-top');const toggle=el('input');toggle.type='checkbox';toggle.checked=st.enabled;toggle.disabled=!!running;
  toggle.addEventListener('change',()=>change(s,x=>x.enabled=toggle.checked));sub.append(field('Enable for this chat',toggle),el('span',st.enabled?'Enabled':'Paused','sd-pill '+(st.enabled?'sd-on':'')));root.append(sub);
  if(blocked){const warn=el('div',blocked+' Disable other directors and native Auto-mode before testing.','sd-warning');root.append(warn);}
@@ -587,7 +587,8 @@ async function runTurn(s,index,manual=false,forced=null,resume=null){
    run.words=targetWords;
    while(view.queue.length){
     checkRun(run);
-    if(run.limit>0&&(run.sent>=run.limit||hasDraft())){run.paused=true;return;}
+    if(run.limit>0&&run.sent>=run.limit){run.paused=true;return;}
+    if(run.limit>0&&hasDraft()){run.paused=run.draft=true;return;}
     const id=view.queue[0];const c=session().roster.find(c=>c.id===id);
     update('Generating '+(c?.name??id)+'…');
     const result=await triggerSpeaker(run,id,targetWords);
@@ -611,7 +612,12 @@ async function runTurn(s,index,manual=false,forced=null,resume=null){
   // The rest of the queue waits for the user: after the chosen number of replies, or a reply in the wrong voice.
   function pause(){
    hold();
-   if(!run.conflict){update('Paused',{reason:[view.reason,run.warning].filter(Boolean).join(' ')});return;}
+   if(!run.conflict){
+    const note=run.draft?'Paused because there is text in the message box. Send it, or clear it and press Continue queue.':'';
+    update('Paused',{reason:[note,view.reason,run.warning].filter(Boolean).join(' ')});
+    if(note&&!run.sent&&!panelOpen)toast(note);
+    return;
+   }
    const left=view.queue.map(id=>session()?.roster.find(c=>c.id===id)?.name??id);
    const reason=[run.warning,left.length?'Not generated: '+left.join(', ')+'.':''].filter(Boolean).join(' ');
    update('Paused: check the last reply',{reason});
@@ -672,23 +678,26 @@ async function runTurn(s,index,manual=false,forced=null,resume=null){
    else if(view.queue.length)hold();
   }
   const wrote=run.held&&latestUser(session()?.chat??[])!==index;// the user simply sent a message
-  if(manual&&!panelOpen&&!run.cancelled&&!wrote&&session()?.key===s.key)toast((run.held?'Queue paused.':'Turn stopped.')+' Open TurnFlow for details.');
+  // A queue that pauses because of an error always says so, or it looks like a normal pause.
+  if((manual||run.held)&&!panelOpen&&!run.cancelled&&!wrote&&session()?.key===s.key)toast(run.held?'Queue paused. '+String(e.message??e).slice(0,200):'Turn stopped. Open TurnFlow for details.');
   update(run.cancelled?'Stopped':run.held?'Paused':'Stopped — check error',{error:run.cancelled||wrote?'':String(e.message??e)});
  }
- finally{if(!forced&&!run.held)dropPending(run.key);previewResolver=null;activeRun=null;render();}
+ finally{if(!forced&&!run.held)dropPending(run.key);previewResolver=null;activeRun=null;render();if(run.next&&session()?.key===run.key)runSent();}
 }
+// Answer the latest message. If a queue is paused, the message updates it and its replies start from zero.
+function runSent(){const s=session();return runTurn(s,latestUser(s.chat),true,null,pendingOf(s,settings(s)));}
 function onSent(id){
  const s=session();if(!s)return;
  const st=settings(s);if(!st.enabled)return;
  const i=(typeof id==='number'||typeof id==='string')&&Number.isInteger(Number(id))?Number(id):latestUser(s.chat);if(i<0||!s.chat[i]?.is_user)return;
  const signature=s.key+'|'+i+'|'+String(s.chat[i]?.send_date??'')+'|'+String(s.chat[i]?.mes??'');
  if(lastEvent===signature)return;lastEvent=signature;
+ // A message sent while a queue with a pause limit is running is answered as soon as that run has stopped.
+ if(activeRun?.limit>0){activeRun.next=true;return;}
  // Never block ST's message-sent event while planning or generating.
  setTimeout(()=>{
   const now=session();if(now?.key!==s.key)return;
-  // A message sent during a pause joins the conversation. Continue then reassesses the queue once.
-  if(activeRun?.limit>0&&activeRun.planned||!activeRun&&pendingOf(now,settings(now))){render();return;}
-  runTurn(now,i);
+  if(pendingOf(now,settings(now)))runSent();else runTurn(now,i);
  },100);
 }
 function onChat(){if(activeRun&&session()?.key!==activeRun.key){activeRun.cancelled=true;previewResolver?.(false);previewResolver=null;}render();}

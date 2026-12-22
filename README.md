@@ -1,6 +1,6 @@
 # TurnFlow — AI Group Chat Director
 
-**SillyTavern extension by steeltape · v1.8.1 · Formerly Scene Director**
+**SillyTavern extension by steeltape · v1.8.2 · Formerly Scene Director**
 
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
 
@@ -125,8 +125,8 @@ Every additional speaker costs another generation. Request counts do not predict
 | Control | How to use it |
 | --- | --- |
 | Speaker limit | **All eligible** lets the planner choose any number, including zero. A number sets a maximum for the turn. Choose 4 if you want at most four voices. |
-| Pause after | **Off** runs the whole queue. A number pauses after that many replies and keeps the remaining speakers. It does not change how many people are planned. |
-| Continue queue | Appears in the chat bar while paused. Without a new message, it runs the next speakers and plans nothing. If you wrote something first, the queue is planned once more: relevant speakers stay, others drop out, and people you addressed can join. |
+| Pause after | **Off** runs the whole queue. A number pauses after that many new replies and keeps the remaining speakers. Skipped speakers and failed replies do not count. The count starts again with every message and every Continue. It does not change how many people are planned. |
+| Continue queue | Appears in the chat bar while paused. It runs the next speakers without a message from you and plans nothing. If you send a message instead, there is no need to press it: the queue is planned once more and replies start. Relevant speakers stay, others drop out, and people you addressed can join. |
 | Reserved | Favors direct answers and fewer interruptions. Useful for interviews. |
 | Natural | Balances direct answers with reactions based on personality and context. The default. |
 | Lively | Encourages more spontaneous comments. Useful for parties or heated debates. |
@@ -264,6 +264,7 @@ node tests/voice.test.mjs
 node tests/review.test.mjs
 node tests/pause.test.mjs
 node tests/pause-message.test.mjs
+node tests/pause-count.test.mjs
 ```
 
 Tests exercise attendance, speaker identity, direct contact, NPC discovery, participation, reply targets and a simulated mobile viewport. Before publishing, repeat the first conversation with a connected model and open the panel on a physical phone.

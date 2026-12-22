@@ -1,4 +1,4 @@
-# TurnFlow 1.8.1: handover for review
+# TurnFlow 1.8.2: handover for review
 
 Date: December 23, 2026. Author: steeltape. Written by Claude, who made the 1.7.2 changes.
 
@@ -30,7 +30,7 @@ A SillyTavern group-chat extension. After each user message it asks the model wh
 | `economy.mjs` | Economy Mode prompt, planner requests, `headerRule`, `tidyHeader` |
 | `npc.mjs` | Lorebook and cardless NPC discovery and replies |
 | `voice.mjs` | New. `voiceCheck` detects speech tagged as another character's. It never edits text |
-| `tests/` | Twelve Node test files |
+| `tests/` | Thirteen Node test files |
 
 `CHANGELOG.md` lists every 1.7.2 change. There is no git history.
 
@@ -45,9 +45,9 @@ A SillyTavern group-chat extension. After each user message it asks the model wh
 7. Cleanup removes pasted blocks (`stripEcho`) and a repeated header (`tidyHeader`). `voiceCheck` then warns about mixed voices or pauses the queue for a wholly wrong voice.
 8. Optional follow-up reaction check, which is one more planning request. It also reads attendance changes from the round's replies. `namedAbsent` passes it excerpts about absent people the replies name.
 
-### Paused queue (1.8.1)
+### Paused queue (1.8.2)
 
-`pauseAfter` is the limit. `runTurn` stores the rest in `pending` in the chat metadata (`hold`). **Continue queue** calls `runTurn` with that state, and there are two paths:
+`pauseAfter` is the limit. `runTurn` stores the rest in `pending` in the chat metadata (`hold`). **Continue queue** and a newly sent message (`runSent`) both call `runTurn` with that state. Each call starts with `run.sent` at zero, and only a finished reply raises it. A message that arrives during a run with a limit sets `run.next` and is answered when that run ends. There are two paths:
 
 - **No new user message:** `pickUp` runs the saved queue without a planning request.
 - **New user message** (index or date differs from `pending.asked`): the normal planning step runs once, with `withPaused` naming who is waiting and who already replied. `withoutRepeats` removes anyone who already replied unless the plan quotes the new message for them. If planning fails, `pickUp` runs instead and `asked` stays as it was, so the next Continue tries again.
@@ -94,7 +94,7 @@ A SillyTavern group-chat extension. After each user message it asks the model wh
 
 ## Testing
 
-All twelve suites passed on Node 24 with a simulated SillyTavern. `tests/review.test.mjs` covers the independent review, changes told by the AI, and 16 languages (142 cases). These tests check TurnFlow's handling of planner answers, not how well a model understands each language.
+All thirteen suites passed on Node 24 with a simulated SillyTavern. `tests/review.test.mjs` covers the independent review, changes told by the AI, and 16 languages (142 cases). These tests check TurnFlow's handling of planner answers, not how well a model understands each language.
 
 There are no new kinds of AI request and no retries. The optional follow-up check can run in a round that would have skipped it when a reply names an absent group member. New people without a card are recognized on the next user turn, not in the same round.
 

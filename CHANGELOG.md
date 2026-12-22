@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.2 (December 23, 2026)
+
+### Fixed
+- **The queue could pause before any reply.** If a paused queue was still saved in the chat, a new message was held for **Continue queue** and nothing was generated. Now sending a message updates the paused queue and starts replying right away, with the pause counter at zero. **Continue queue** is for going on without a message.
+- A message sent while a queue with a pause limit is still running is answered once that run stops, instead of leaving the queue paused.
+- When a failed request or text in the message box pauses the queue, TurnFlow now says so. Before, it looked like a normal pause.
+
 ## 1.8.1 (December 23, 2026)
 
 ### Changed
