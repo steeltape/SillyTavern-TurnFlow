@@ -1,15 +1,12 @@
-import {aliasResolver,named,contactTargets,norm} from './core.mjs';
-// A connection with no activity for this many of the player's messages is treated as over.
-export const IDLE_ROUNDS=3;
+import {aliasResolver,named,mentionAt,contactTargets,readAttendance} from './core.mjs';
 
 const endVoice=/\b(?:hang(?:s|ing)? up|hung up|end(?:s|ed|ing)? (?:the |my |our |this |that |her |his |their )?(?:phone |video )?calls?|disconnect(?:s|ed)? (?:the )?(?:phone |video )?call|(?:call|line) (?:ends|ended|drops|dropped|disconnects|disconnected|goes dead|went dead|cuts out|cut out)|decline[ds]? (?:the )?call|no answer|goes to voicemail)\b/i;
 const endText=/\b(?:close[ds]? (?:the |my )?(?:chat|thread|conversation|whatsapp)|stop(?:ped)? (?:texting|messaging)|end(?:ed)? (?:the )?(?:chat|conversation))\b/i;
-const future=/\b(?:never|don.t|won.t|didn.t|do not|not|might|could|will|should|going to|gonna|want to|plan to|about to)\s*$/i;
+const future=/\b(?:never|don.t|won.t|didn.t|do not|not|might|could|will|should|going to|gonna|want to|plan to|about to|almost|nearly|without|threat\w* to)\s*$/i;
 const refused=/\b(?:don.t|didn.t|do not|never|won.t|not|might|should|want to|plan to|going to|gonna|will)\s+(?:call|text|message|dial|send|phone|hang|end|put|switch|close)\b/i;
 const channelNames=['phone','video','message'];
 const voice=x=>x.channel!=='message';
 const describe=links=>Object.values(links).map(x=>({name:x.name,channel:x.channel,shared:!!x.shared,pending:!!x.pending}));
-const channelCue=/\b(?:call\w*|phon\w*|text\w*|message\w*|messaging|dial\w*|ring\w*|rang|speaker\w*|whatsapp\w*|video|facetime|dm|send\w*|sent|reply|replied|line|inbox|buzz\w*|pick\w* up|answer\w*)\b/i;
 // Strip scene headers so a status line is never read as a hang-up or a new contact.
 const body=text=>String(text??'').replace(/\[[^\]]*\b(?:Present|Cast\s+status)\s*:[^\]]*\]/igu,'').replace(/^.*\b(?:Present|Cast\s+status)\s*:.*$/gimu,'');
 function ended(text,channel){
@@ -45,63 +42,90 @@ export function direct(text,list){
  }
  return found.sort((a,b)=>a.index-b.index);
 }
+const escape=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const notNow=/\b(?:yesterday|tomorrow|later|earlier|ago|before|used to|had|if|might|would|could|should|never|wish\w*|hop(?:e|es|ed|ing)|remember\w*|last (?:night|week|time))\b|n['’]t\b/i;
+// Real new contact with this person: a call or message happening now, not a mention of one.
+function contacted(text,c,roster){
+ if(direct(text,roster).some(x=>x.id===c.id))return true;
+ const n='(?:'+[c.name,c.name.split(/\s+/)[0]].filter(a=>aliasResolver(roster)(a)===c.id).map(escape).join('|')+')';
+ if(n==='(?:)')return false;
+ const rx=new RegExp('(?<![\\p{L}\\p{N}_])'+n+'(?:\\s+(?:is|starts?|started|just|\\p{L}+ly))*\\s+(?:(?:video[ -]?)?call(?:s|ed|ing)?|text(?:s|ed|ing)?|messag(?:es|ed|ing)|r(?:ings?|ang|inging)|pick(?:s|ed)? up|answer(?:s|ed)? (?:the |her |his |their )?(?:phone|call)|sen(?:ds?|t)\\b[^.!?]{0,25}\\b(?:text|message|photo|picture))\\b|\\b(?:call|text|message|reply)\\s+from\\s+'+n+'(?![\\p{L}\\p{N}_])','iu');
+ return text.split(/(?<=[.!?\n])/).some(s=>rx.test(s)&&!notNow.test(s)&&!ended(s,'phone')&&!ended(s,'message'));
+}
+// Which connections does this text end? Each ending is tied to its own clause, so hanging up on one
+// person leaves other calls alone. speakerId is the replying character, or null for the user's message.
+function endings(text,links,roster,speakerId=null){
+ const clean=body(text),all=Object.values(links??{}),out=new Set();
+ const names=roster.flatMap(c=>[c.name,c.name.split(/\s+/)[0]]).sort((a,b)=>b.length-a.length).map(escape).join('|');
+ let before='';
+ for(const sentence of clean.split(/(?<=[.!?\n])/)){
+  if(!/\?["”'*\s]*$/.test(sentence))for(const clause of sentence.split(/[,;]|\b(?:but|while|whereas|then)\b/i)){
+   for(const channel of ['phone','message']){
+    const pool=all.filter(l=>voice(l)===(channel==='phone'));
+    if(!pool.length||!ended(clause,channel))continue;
+    const inPool=t=>named(t,roster).filter(id=>pool.some(l=>l.id===id));
+    const m=(channel==='message'?endText:endVoice).exec(clause);
+    // "hung up on Mira", "ended the call with Mira and Ben"
+    const target=new RegExp('^\\s*(?:on|with)\\s+(?:both\\s+)?((?:'+names+')(?:\\s+(?:and|&)\\s+(?:'+names+'))*)(?![\\p{L}\\p{N}_])','iu').exec(clause.slice(m.index+m[0].length));
+    let ids=target?inPool(target[1]):[];
+    if(!ids.length)ids=inPool(clause.slice(0,m.index));
+    if(!ids.length)ids=inPool(clause);
+    if(!ids.length&&pool.some(l=>l.id===speakerId))ids=[speakerId];
+    if(!ids.length&&!/\b(?:landline|other (?:phone|line|call))\b/i.test(clause)){
+     const anywhere=inPool(clean),theCall=/\bthe (?:\w+ )?(?:call|line)\b/i.test(clause)&&!/declin/i.test(clause);
+     if(anywhere.length===1)ids=anywhere;
+     else if(anywhere.length){
+      // Nearest person named before the ending.
+      const lead=before+sentence.slice(0,sentence.indexOf(clause));
+      const near=[...lead.matchAll(new RegExp('(?<![\\p{L}\\p{N}_])(?:'+names+')(?![\\p{L}\\p{N}_])','giu'))].map(x=>inPool(x[0])[0]).filter(Boolean).pop();
+      if(near)ids=[near];
+     }else if(speakerId===null)ids=pool.map(l=>l.id);
+     else if(pool.every(l=>l.shared)||pool.length===1&&theCall)ids=pool.map(l=>l.id);// everyone on the speakerphone
+    }
+    ids.forEach(id=>out.add(id));
+   }
+  }
+  before+=sentence;
+ }
+ return [...out];
+}
 // Reconcile saved links with the latest scene header. Pure and deterministic: no model request.
-// A header written after a link's opening round that tracks remote people (a Cast status or Remote
-// field, or a user-written header) and no longer marks this person remote ends the link. This is what
-// lets preset-written status lines end calls when TurnFlow's own header is switched off.
-// After a call ended, a later header that still says remote (often a copied status line) is ignored
-// unless the messages since the hang-up show new contact with that person.
+// A header that explicitly says the person is gone ("Mira hung up") ends the link at once, also in the
+// round it started. A header that tracks remote people (a Cast status or Remote field, or a user-written
+// header) and merely stops listing them ends it only after the opening round. This lets preset status
+// lines end calls when TurnFlow's own header is off, without an incomplete header dropping a new call.
+// Silence never ends a connection. After an ending, a header that still says remote (often a copied
+// status line) is ignored until the messages since then show new contact with that person.
 export function reconcile({chat=[],header,states,links={},ended:closed={},overrides={},roster=[]}){
  states={...states};links={...links};closed={...closed};
  const at=header?chat[header.index]:null;
  const tracked=!!at&&(header.cast!==null||!!at.is_user);
  const userBetween=(from,to)=>chat.slice(from+1,to).some(m=>m?.is_user&&!m?.is_system);
- // Quiet connections lapse: no reply from them, no mention by the player and no contact narrated by others
- // for IDLE_ROUNDS player messages. Returns the index where it lapsed, or -1.
- function idle(c,from){
-  let active=from;
-  chat.forEach((m,i)=>{
-   if(i<=from||m?.is_system)return;
-   const text=body(m?.mes),here=named(text,roster).includes(c.id);
-   if(m?.is_user?here:(m?.original_avatar===c.id||norm(m?.name)===norm(c.name)||here&&channelCue.test(text)))active=i;
-  });
-  const later=chat.map((m,i)=>m?.is_user&&!m?.is_system&&i>active?i:-1).filter(i=>i>=0);
-  return later.length>=IDLE_ROUNDS?later[IDLE_ROUNDS-1]:-1;
- }
+ // With everyone assumed present, only a person the header itself calls gone comes out absent.
+ const said=header?readAttendance(header,roster,Object.fromEntries(roster.map(c=>[c.id,'present']))):{};
  for(const c of roster){
   const id=c.id;
   if(overrides?.[id])continue;
   const link=links[id];
   if(link){
    const since=Number.isInteger(link.since)?link.since:-1;
-   if(tracked&&states[id]!=='remote'&&header.index>since&&(at.is_user||userBetween(since,header.index))){
-    delete links[id];closed[id]=header.index;continue;
+   if(header&&header.index>since&&(said[id]==='absent'||tracked&&states[id]!=='remote'&&(at.is_user||userBetween(since,header.index)))){
+    delete links[id];closed[id]=header.index;if(said[id]==='absent')states[id]='absent';continue;
    }
-   const lapsed=idle(c,since);
-   if(lapsed>=0){delete links[id];closed[id]=lapsed;states[id]='absent';continue;}
    if(!c.muted)states[id]='remote';
    continue;
   }
   const end=closed[id];
-  if(!Number.isInteger(end)&&states[id]==='remote'&&!c.muted){
-   // Remote only because a status line says so: the same inactivity rule applies.
-   const lapsed=idle(c,-1);
-   if(lapsed>=0){closed[id]=lapsed;states[id]='absent';}
-   continue;
-  }
   if(!Number.isInteger(end)||states[id]!=='remote'||!header)continue;
   if(header.index<=end){states[id]='absent';continue;}// header predates the ending
-  const fresh=chat.slice(end+1,header.index+1).some(m=>{
-   const text=body(m?.mes);
-   return named(text,roster).includes(id)&&channelCue.test(text)&&!ended(text,'phone')&&!ended(text,'message');
-  });
+  const fresh=chat.slice(end+1,header.index+1).some(m=>contacted(body(m?.mes),c,roster));
   if(fresh)delete closed[id];
   else states[id]='absent';
  }
  return {states,links,ended:closed};
 }
 export function withChannels(prompt,state){
- const rules=`Remote participation: active links ${JSON.stringify(describe(state.links??{}))}. In the SAME JSON add "links":[] with changes only. Each change is {"id":"cast id or newly discovered NPC name","action":"outgoing|incoming|continue|share|private|end|initiate","channel":"phone|video|message","evidence":"exact quote from latestUser"}. Resolve indirect references using recent context only when unambiguous. Include the contact in speakers when an answer is due. Track incoming/outgoing calls, video, WhatsApp, photos, texts, speakerphone and hangups. An unanswered incoming call only rings. Never answer for the player. For an active conversation use continue when addressed, share for speakerphone or showing a text, private to stop sharing. End only the relevant connection. No contact from mere mentions, intentions, refusals or missed calls. Offstage characters may initiate a plausible incoming contact only when the latest user scene provides a clear story cue, such as an expected update, and the person is selected to speak. Never invent a connection just because someone is elsewhere. Nearby people can hear a speakerphone, not private remote dialogue. A text stays private unless explicitly shown. No real communications.`;
+ const rules=`Remote participation: active links ${JSON.stringify(describe(state.links??{}))}. In the SAME JSON add "links":[] with changes only. Each change is {"id":"cast id or newly discovered NPC name","action":"outgoing|incoming|answer|continue|share|private|end|initiate","channel":"phone|video|message","evidence":"exact quote from latestUser"}. Resolve indirect references using recent context only when unambiguous. Include the contact in speakers when an answer is due. Track incoming/outgoing calls, video, WhatsApp, photos, texts, speakerphone and hangups. The story can be in any language. An unanswered incoming call only rings; use answer only when the player accepts it. Never answer for the player. For an active conversation use continue when addressed, share for speakerphone or showing a text, private to stop sharing. End only the relevant connection. No contact from mere mentions, intentions, refusals or missed calls. Offstage characters may initiate a plausible incoming contact only when the latest user scene provides a clear story cue, such as an expected update, and the person is selected to speak; mark that with "basis":"expected". Never invent a connection just because someone is elsewhere. If a call, ring, buzz or message has no named sender, leave the sender open and add no link. Nearby people can hear a speakerphone, not private remote dialogue. A text stays private unless explicitly shown. No real communications.`;
  return {...prompt,prompt:prompt.prompt.replace('\nSCENE DATA:\n','\n'+rules+'\nSCENE DATA:\n')};
 }
 export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
@@ -115,18 +139,20 @@ export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
   delete links[id];changes.delete(id);closed.add(id);endedAt[id]=index;
   if(!state.overrides?.[id])plan.states[id]='absent';
  }
- function set(id,action,channel){
+ function set(id,action,channel,accepted=false){
   const c=get(id);
   if(!usable(c)||closed.has(id))return;
   const last=links[id];
   const item={id,name:c.name,channel,since:Number.isInteger(last?.since)?last.since:index,shared:last?.channel===channel&&!!last.shared,
-   pending:channel!=='message'&&['incoming','initiate'].includes(action)&&!/(?:pick(?:ed)? up|answer(?:ed)?|accept(?:ed)?)\b/i.test(text)};
+   pending:!accepted&&channel!=='message'&&['incoming','initiate'].includes(action)&&!/(?:pick(?:ed)? up|answer(?:ed)?|accept(?:ed)?)\b/i.test(text)};
   if(action==='share'||(voice(item)&&/\b(?:on speaker(?:phone)?|turn on speakerphone)\b/i.test(text)))item.shared=true;
   if(action==='private')item.shared=false;
   links[id]=item;delete endedAt[id];
   changes.set(id,{...item,action});
   plan.states[id]='remote';
  }
+ // A newly confirmed call or text, told by any character, replaces an old ending.
+ for(const u of plan.updates??[])if(u.status==='remote')delete endedAt[u.id];
  let events=[];
  if(raw){
   const s=String(raw);
@@ -136,24 +162,24 @@ export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
  for(const [id,link] of Object.entries(links)){
   const c=get(id);
   if(!c)continue;
-  if(!usable(c)||plan.updates?.some(u=>u.id===id&&u.status!=='remote')){delete links[id];continue;}
+  if(!usable(c)||plan.updates?.some(u=>u.id===id&&u.status!=='remote')){delete links[id];endedAt[id]=index;continue;}
   plan.states[id]='remote';
  }
  if(!forced){
+  // People who are remote only by status line can be hung up on too.
+  const open={...links};
   for(const c of roster){
    if(c.status!=='remote'||!usable(c)||links[c.id]||explicit.some(e=>e.id===c.id))continue;
-   if(ended(text,'phone')||ended(text,'message')){
-    const mode=state.header?.split(';').find(t=>t.toLowerCase().includes(c.name.toLowerCase().split(' ')[0]))??'';
-    const kind=/text|message|whatsapp/i.test(mode)?'message':'phone';
-    if(ended(text,kind)&&(!named(text,roster).length||named(text,roster).includes(c.id)))close(c.id);
-   }
+   const mode=state.header?.split(';').find(t=>t.toLowerCase().includes(c.name.toLowerCase().split(' ')[0]))??'';
+   open[c.id]={id:c.id,name:c.name,channel:/text|message|whatsapp/i.test(mode)?'message':'phone'};
   }
-  const namedHere=named(text,roster);
+  const gone=endings(text,open,roster);
+  for(const id of gone)close(id);
+  const namedHere=roster.filter(c=>mentionAt(text,c,roster)>=0).map(c=>c.id);
   for(const item of Object.values(links)){
    const peers=Object.values(links).filter(x=>voice(x)===voice(item));
    const targeted=peers.filter(x=>namedHere.includes(x.id));
    if(targeted.length&&!targeted.includes(item))continue;
-   if(ended(text,item.channel)){close(item.id);continue;}
    if(!voice(item)||refused.test(text))continue;
    if(/\b(?:off speaker(?:phone)?|turn off (?:the )?speaker(?:phone)?)\b/i.test(text))set(item.id,'private',item.channel);
    else if(/\b(?:on speaker(?:phone)?|turn on (?:the )?speaker(?:phone)?)\b/i.test(text))set(item.id,'share',item.channel);
@@ -163,19 +189,20 @@ export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
    const id=known(e?.id),c=get(id),quote=String(e?.evidence??'').trim();
    if(!usable(c)||quote.length<3||!text.includes(quote)||!channelNames.includes(e.channel)||refused.test(quote))continue;
    const last=links[id],act=e.action;
-   if(act==='end'){if((last||c.status==='remote')&&/hang|hung|end|close|disconnect|drop|stop|declin|voicemail|bye|cut off|lost|finished|no answer|log off/i.test(quote))close(id);continue;}
-   if(ended(text,e.channel))continue;
+   if(act==='end'){if(last||c.status==='remote')close(id);continue;}
+   if(ended(text,e.channel)&&(!gone.length||gone.includes(id)))continue;
+   if(act==='answer'){if(last)set(id,'continue',last.channel,true);continue;}
    if(['continue','share','private'].includes(act)){
     if((last||c.status==='remote')&&(!last?.pending||/answer|pick up|picked up|accept|hello/i.test(text)))set(id,act,last?.channel??e.channel);
     continue;
    }
    if(act==='initiate'){
-    if(c.status!=='absent'||!/(?:expect|update|news|promis|waiting|check[ -]?in|hear from|report|ring|buzz|notification|await)/i.test(quote))continue;
+    if(c.status!=='absent'||!namedHere.includes(id)||e.basis!=='expected')continue;// being named is not a cue
    }else if(['incoming','outgoing'].includes(act)){
-    if(!channelCue.test(quote))continue;
+    if(act==='incoming'&&!last&&!namedHere.includes(id))continue;// an unnamed caller stays unnamed
     if(!namedHere.includes(id)&&!last){
      const recent=chat.slice(Math.max(0,index-5),index).map(m=>m.name+' '+String(m.mes).replace(/\[[^\]]*Present:[^\]]*\]/ig,'')).join('\n');
-     if(!named(recent,roster).includes(id))continue;
+     if(mentionAt(recent,c,roster)<0)continue;
     }
    }else continue;
    set(id,act,e.channel);
@@ -198,9 +225,5 @@ export function channelNote(links,id,action){
 export function finishLink(text,link){
  return link&&ended(body(text),link.channel);
 }
-// After any reply, find links that reply ended: the speaker's own link, or another connection
-// the reply names explicitly (for example a local character hanging up on the caller).
-export function endedBy(text,speakerId,links,roster){
- const clean=body(text),ids=named(clean,roster);
- return Object.values(links??{}).filter(l=>(l.id===speakerId||ids.includes(l.id))&&ended(clean,l.channel)).map(l=>l.id);
-}
+// After any reply, the links that reply ended: the speaker's own, or the one the ending refers to.
+export function endedBy(text,speakerId,links,roster){return endings(text,links,roster,speakerId);}

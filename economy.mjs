@@ -1,4 +1,4 @@
-import {named,makePrompt,latestHeader,norm} from './core.mjs';
+import {newStory,mentionAt,named,makePrompt,latestHeader,norm} from './core.mjs';
 import {NPC_LIMIT,validateDiscovery} from './npc.mjs';
 
 // Remove only scene metadata from planning copies. Never edit saved chat.
@@ -11,15 +11,14 @@ export function compactChat(chat){
 export function needsReaction(messages,candidates,cast){
  return messages.some(m=>{
   const text=prose(m.mes);
-  const ids=named(text,cast);
-  return candidates.some(c=>ids.includes(c.id)) ||
+  return candidates.some(c=>mentionAt(text,c,cast)>=0) ||
    /\b(anyone|anybody|everyone|all of you|you all|you guys|the rest of you)\b[^?？]{0,110}[?？]/iu.test(text);
  });
 }
 export function headerRule(chat,index,enabled){
  const sent=latestHeader(chat.slice(index+1).filter(m=>!m.is_user&&!m.is_system));
  // One header per round, also when the preset writes it: later speakers skip it unless attendance changes.
- if(!enabled)return sent?.present&&sent.cast?'TurnFlow header override: someone already wrote the scene header this round. Skip it and go directly to your reply unless someone arrives, leaves, or a call or text starts or ends. Only then start with one updated header in the same format as the previous one.':'';
+ if(!enabled)return sent?.present&&sent.cast?'TurnFlow header override: someone already wrote the scene header this round. Skip it and go directly to your reply unless someone arrives, leaves, a call or text starts or ends, or the time or place clearly changes. Only then start with one updated header in the same format as the previous one.':'';
  const format='[ 🕰️ time | 🗓️ date | 👥 Present: names | 👤 Cast status: exceptions ]';
  const details=' Replace placeholders with exact names. Present lists only people physically here, including the player if present. Separate exceptions with semicolons: name remote by phone/video/text, name idle, name entering, name leaving, or none. Omit absent people. Active remote participants can speak from elsewhere. Time is the in-story clock, such as 8:15 PM, and date is the in-story day, such as Mon, Jun 8. Continue both from the latest header or story and advance them only as story time passes; if none is established, choose a plausible one. No other fields. Then write your own reply.';
  if(sent?.present&&sent.cast)return 'TurnFlow header override: skip the header and go directly to your reply unless attendance changes. Only if it changes, start with one updated line '+format+details;
@@ -42,16 +41,17 @@ export function combinedPlan(opts,state,userName){
  data.userName=userName;
  data.lore=lore.map(({ref,title,keys,content})=>({ref,title,keys,content:content.slice(0,cached.has(ref)?180:850)}));
  // The planner receives each recent message once, with transition evidence marked in place.
- const evidenceText=data.transitionEvidence;
+ const evidenceText=[data.transitionEvidence,...newStory(chat,last)].join('\n');
  delete data.transitionEvidence;
+ const previous=chat.slice(0,last).findLastIndex(m=>m.is_user);
  data.recent=data.recent.flatMap((m,i)=>{
   const index=chat.length-data.recent.length+i;
   if(index===last)return [];
-  return [{...m,afterHeader:index>(opts.header?.index??-1)}];
+  return [{...m,afterHeader:index>Math.min(opts.header?.index??-1,previous)}];
  });
- const instructions=base.instructions.replaceAll('transitionEvidence','latestUser or recent messages marked afterHeader');
+ const instructions=base.instructions.replaceAll('transitionEvidence, narrated or replies since the previous user message','latestUser, narrated or recent messages marked afterHeader');
  const evidence=[latest,...data.recent.map(m=>m.text),data.latestHeader?.present,data.latestHeader?.cast].join('\n');
- const extra=discover?`In the SAME JSON add "npcs" (empty array when none). Find at most ${slots} new individual NPCs. Reuse existing cast IDs, never duplicate them. Exclude the player, objects, groups and offstage mentions. Lore enabled: ${!!state.loreNPCs}, minor roles enabled: ${!!state.minorNPCs}, plausible new minor entrances enabled: ${!!(state.minorNPCs&&state.introductions)}. Each new entry has {"name":"exact name, or for a new person a plausible name with role","source":"lore or minor","ref":"exact supplied lore ref or empty for minor","status":"present, idle, remote, entering or leaving","evidence":"verbatim scene quote naming them","introduction":false,"profile":"brief role"}. Name every new person concretely: a plausible given name that fits the setting plus their role, such as Aiko (Receptionist), or a specific role label such as Security Guard. If the unidentified person is an existing cast member, use their ID in speakers with an update instead of a new NPC. Never use placeholders like Unknown, Stranger, Visitor, Mysterious Figure or A Voice; infer the most plausible role from the location and situation. Only introduce a new minor role when the latest user action warrants it, with introduction true, status entering and evidence quoted from latestUser. Remote needs active contact. Include new speakers by exact display name in speakers if appropriate. Existing characters use their IDs. Never write dialogue.`:'';
+ const extra=discover?`In the SAME JSON add "npcs" (empty array when none). Find at most ${slots} new individual NPCs. Reuse existing cast IDs, never duplicate them. Exclude the player, objects, groups and offstage mentions. Lore enabled: ${!!state.loreNPCs}, minor roles enabled: ${!!state.minorNPCs}, plausible new minor entrances enabled: ${!!(state.minorNPCs&&state.introductions)}. Each new entry has {"name":"exact name or role","source":"lore or minor","ref":"exact supplied lore ref or empty for minor","status":"present, idle, remote, entering or leaving","evidence":"verbatim scene quote naming them","introduction":false,"identified":true,"profile":"brief role"}. Include anyone new that a character's reply or the user's message has brought into the scene, with introduction false; the user does not need to mention them. Use only names and roles the scene or lore establishes. Never invent a name, role or identity, and never infer one from the location alone. An unidentified voice, knock, call or figure is not an NPC: leave it open. Only propose a role the story has not shown yet when the latest user action warrants it, with introduction true, status entering and evidence quoted from latestUser. Remote needs active contact. Include new speakers by exact display name in speakers if appropriate. Existing characters use their IDs. Never write dialogue.`:'';
  return {...base,systemPrompt:base.systemPrompt+' Include validated new NPC candidates when requested.',
   prompt:instructions+'\n'+extra+'\nSCENE DATA:\n'+JSON.stringify(data),
   evidenceText,
@@ -127,24 +127,51 @@ export async function testPlanner(c,key,state){
 }
 
 // One header per round, whatever the preset says. Runs on each reply after it is generated.
-// A header that repeats the round's earlier attendance is removed. With TurnFlow's compact header on,
-// extra fields (weather, location...) are trimmed to time, date, Present and Cast status.
+// A header is removed only when it repeats the round's earlier one. A changed time, place, status or other
+// field is kept. The clock moving a few minutes between replies does not count as a change.
+// With TurnFlow's compact header on, only its own four fields are kept and compared.
 const HEADER=/^\s*\**\s*\[(?=[^\]]*\b(?:Present|Cast\s+status)\s*:)[^\]]*\]\**[ \t]*\n?/iu;
+const CLOCK=/(\d{1,2}):(\d{2})\s*([ap]\.?m\.?)?/i,SAME_MOMENT=5;
+const CAST=/\b(?:Present|Cast\s+status|Remote)\s*:/iu;
+const compactField=x=>/🕰|🗓/u.test(x)||CAST.test(x)||/^\d{1,2}:\d{2}/.test(x);
+const split=h=>h.trim().replace(/^\**\s*\[|\]\**$/g,'').split(/[|\n]/).map(x=>x.trim()).filter(Boolean);
 function attendanceKey(h){
  const names=String(h?.present??'').split(/[,;&]|\band\b/i).map(x=>norm(x).split(/\s+/)[0]).filter(Boolean);
  const cast=norm(h?.cast??'').replace(/^(?:none|all present|n\/a|-)$/,'');
  return [...new Set(names)].sort().join(',')+'|'+cast;
 }
+function details(fields){
+ const out=new Map();
+ for(const f of fields){
+  if(CAST.test(f))continue;
+  const value=norm(f).replace(/^[^\p{L}\p{N}]+/u,''),clock=CLOCK.exec(value);
+  if(clock){
+   const hour=Number(clock[1])%(clock[3]?12:24)+(/^p/i.test(clock[3]??'')?12:0);
+   out.set('time',{minutes:hour*60+Number(clock[2]),rest:value.replace(clock[0],'').replace(/\s+/g,' ').trim()});continue;
+  }
+  const label=/^([\p{L} ]{2,20}?)\s*:/u.exec(value)?.[1],icon=/^\p{Extended_Pictographic}/u.exec(f)?.[0];
+  out.set(icon??label??'='+value,value);
+ }
+ return out;
+}
+function sameDetails(now,before){
+ return [...now].every(([key,v])=>{
+  const old=before.get(key);
+  if(old===undefined)return false;
+  if(key!=='time')return v===old;
+  const gap=Math.abs(v.minutes-old.minutes);
+  return v.rest===old.rest&&Math.min(gap,1440-gap)<=SAME_MOMENT;
+ });
+}
 export function tidyHeader(text,earlier=[],compact=false){
  text=String(text??'');
  const m=HEADER.exec(text);if(!m)return text;
- const rest=text.slice(m[0].length).replace(/^\s+/,'');
- const own=latestHeader([{mes:m[0]}]);
- const prev=earlier.map(t=>latestHeader([{mes:String(t??'')}])).find(Boolean);
- if(prev&&own&&rest&&attendanceKey(prev)===attendanceKey(own))return rest;
+ const rest=text.slice(m[0].length).replace(/^\s+/,''),fields=split(m[0]);
+ const use=list=>details(compact?list.filter(compactField):list);
+ const prev=earlier.map(t=>HEADER.exec(String(t??''))?.[0]).find(Boolean);
+ if(prev&&rest&&attendanceKey(latestHeader([{mes:prev}]))===attendanceKey(latestHeader([{mes:m[0]}]))&&sameDetails(use(fields),use(split(prev))))return rest;
  if(!compact)return text;
- const fields=m[0].trim().replace(/^\**\s*\[|\]\**$/g,'').split('|').map(x=>x.trim()).filter(Boolean);
- const keep=fields.filter(x=>/🕰|🗓|\b(?:Present|Cast\s+status|Remote)\s*:/iu.test(x)||/^\d{1,2}:\d{2}/.test(x));
+ const keep=fields.filter(compactField);
  if(!keep.length||keep.length===fields.length)return text;
  return '[ '+keep.join(' | ')+' ]\n'+rest;
 }

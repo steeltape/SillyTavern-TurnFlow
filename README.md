@@ -1,6 +1,6 @@
 # TurnFlow — AI Group Chat Director
 
-**SillyTavern extension by steeltape · v1.7.2 · Formerly Scene Director**
+**SillyTavern extension by steeltape · v1.8.1 · Formerly Scene Director**
 
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
 
@@ -68,7 +68,7 @@ Replace `<user-handle>` with the actual account folder, often `default-user`. Fo
 In **TurnFlow → Turn settings**, use **Inject compact cast header**. This switch is saved per chat and works in Standard and Economy Mode.
 
 - **On by default** — TurnFlow adds a short instruction to the replies it generates for cards and cardless NPCs. The first reply should show one line. It carries the in-story time and date, which the model continues from the previous header. Later speakers skip it unless the cast changes.
-- **Off** — Your preset controls the format. TurnFlow only asks later speakers in a round to skip a header someone already wrote, unless attendance changes. Use this with the bundled Adaptive preset or your own header. TurnFlow continues reading existing headers. Cardless NPCs use a separate prompt and receive no header instruction when off.
+- **Off** — Your preset controls the format. TurnFlow only asks later speakers in a round to skip a header someone already wrote, unless attendance, time or place changes. A repeated header is removed after generation. Custom fields are left as they are. Use this with the bundled Adaptive preset or your own header. TurnFlow continues reading existing headers. Cardless NPCs use a separate prompt and receive no header instruction when off.
 
 ```text
 [ 🕰️ 8:15 PM | 🗓️ Mon, Jun 8 | 👥 Present: Rowan, Nora, Sage, Ada | 👤 Cast status: Finn remote by video; Ada idle ]
@@ -125,12 +125,14 @@ Every additional speaker costs another generation. Request counts do not predict
 | Control | How to use it |
 | --- | --- |
 | Speaker limit | **All eligible** lets the planner choose any number, including zero. A number sets a maximum for the turn. Choose 4 if you want at most four voices. |
+| Pause after | **Off** runs the whole queue. A number pauses after that many replies and keeps the remaining speakers. It does not change how many people are planned. |
+| Continue queue | Appears in the chat bar while paused. Without a new message, it runs the next speakers and plans nothing. If you wrote something first, the queue is planned once more: relevant speakers stay, others drop out, and people you addressed can join. |
 | Reserved | Favors direct answers and fewer interruptions. Useful for interviews. |
 | Natural | Balances direct answers with reactions based on personality and context. The default. |
 | Lively | Encourages more spontaneous comments. Useful for parties or heated debates. |
 | Check for follow-up reactions | In Automatic with Natural or Lively, allows one extra planning pass after replies if other speakers and room remain. Off in Review and Reserved. |
 | Run last turn / Plan last user message | Reconsiders the latest user message, skipping people who already answered and counting prior replies against a numeric limit. |
-| Stop queue | Stops scheduling after the current request. A reply already in progress may still appear. |
+| Stop queue | Stops scheduling after the current request. A reply already in progress may still appear. While paused, it discards the remaining speakers. |
 
 Each speaker gets at most one TurnFlow reply per user turn. To get an exact lineup, use Review mode and edit the queue. To let a character speak again, send a new message.
 
@@ -174,11 +176,11 @@ Once TurnFlow tracks someone as here, a header that simply leaves them out of **
 | I text the receptionist for my room number. | An established or newly discovered minor NPC can respond without a card. |
 | I close the chat. | End the text exchange. Name the person if more than one conversation is open. |
 
-TurnFlow remembers active connections in that group chat. A connection ends when you hang up or close the chat, when a reply hangs up (the caller's own, or another character's reply that names them), or when a newer **Cast status** or **Remote** line, from TurnFlow or your preset, no longer lists the person as remote. After a call ends, a status line that still says remote is treated as copied and ignored until the story shows new contact, such as a new call or text. This works the same with the compact header on or off. A header with only **Present:** cannot end a call. A connection also lapses after 3 of your messages without any activity from or about that person. Mention them, or let them reply, to keep it open, or set them to Remote manually. Check **Active calls and messages** to see ringing, shared or private status. Use **End** to correct an outdated connection. A private channel gives the model instructions about what characters can perceive. It does not hide messages in the chat or remove them from model context.
+TurnFlow remembers active connections in that group chat. A connection ends when you hang up or close the chat, when a reply hangs up (the caller's own, or another character's reply that names them), or when a newer **Cast status** or **Remote** line, from TurnFlow or your preset, no longer lists the person as remote. After a call ends, a status line that still says remote is treated as copied and ignored until the story shows new contact, such as a new call or text. This works the same with the compact header on or off. A header with only **Present:** cannot end a call. Silence never ends a connection. A status line that says the person hung up ends it immediately. When two calls are active, an ending applies to the person it refers to. Check **Active calls and messages** to see ringing, shared or private status. Use **End** to correct an outdated connection. A private channel gives the model instructions about what characters can perceive. It does not hide messages in the chat or remove them from model context.
 
 The planner can propose an incoming contact when the story gives an offstage character a reason to reach out, such as a promised update. This happens on a user turn. It does not run in the background or contact real phone numbers, apps or people. For cardless characters enable the appropriate NPC source. Discovery still needs enough evidence to identify the person.
 
-The model may misread pronouns, timing or who can hear a conversation. Direct English wording with an exact name works best. Avoid contradictory manual attendance overrides. When a call is missed, **Remote reply** lets you request **Phone reply**, **Text reply** or **Video reply** for an unanswered, unmuted character. This manual request can exceed the normal speaker limit. Set attendance to Auto or Remote first.
+The model may misread pronouns, timing or who can hear a conversation. Attendance changes and calls can be told in any language. Use names as they appear on the cards where possible. A few instant shortcuts, such as ending a call the moment a reply says “hangs up”, are English only; in other languages the next planning step picks the change up. Keep the header labels **Present:** and **Cast status:** and status words such as “remote” in English. Avoid contradictory manual attendance overrides. When a call is missed, **Remote reply** lets you request **Phone reply**, **Text reply** or **Video reply** for an unanswered, unmuted character. This manual request can exceed the normal speaker limit. Set attendance to Auto or Remote first.
 
 ## Dynamic NPCs
 
@@ -229,6 +231,7 @@ The test reports available errors without saving a diagnostic log. Review messag
 | Nothing happens after sending | Check the enable switch, API connection, Manual reply order and Swap Character Cards. Open Response queue for warnings. In Review mode, confirm the queue. |
 | Only one or two people speak | Check mute, attendance and the speaker limit. Try Lively for more reactions or Review for a specific lineup. Run last turn skips prior speakers. |
 | A character speaks under another name | Stop the queue, remove the wrong message and check card names, group membership, generation mode and competing extensions. Remove prompts that tell one card to write every role. |
+| Queue shows **Paused: check the last reply** | The whole reply appears to be in another character's voice. TurnFlow leaves it unchanged and stops there. Delete it and press Continue queue to have that character try again, or press Continue queue to move on. |
 | Header missing or stale | Check [Inject compact cast header](#compact-cast-header), your preset and group nudge. Correct the latest header or use a manual attendance override. Clear the override when automatic tracking should resume. |
 | Remote speaker missing | Name the recipient directly. Check that the card is in the group or the NPC has been discovered. Check overrides and use Remote reply if available. |
 | NPC missing or duplicated | Check enabled books, entry keywords, aliases and NPC switches. Try the exact profile name. Mark obsolete NPCs absent and forget them. |
@@ -258,6 +261,9 @@ node tests/channels.test.mjs
 node tests/diagnostic.test.mjs
 node tests/remote.test.mjs
 node tests/voice.test.mjs
+node tests/review.test.mjs
+node tests/pause.test.mjs
+node tests/pause-message.test.mjs
 ```
 
 Tests exercise attendance, speaker identity, direct contact, NPC discovery, participation, reply targets and a simulated mobile viewport. Before publishing, repeat the first conversation with a connected model and open the panel on a physical phone.

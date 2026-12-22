@@ -1,40 +1,64 @@
 # Changelog
 
+## 1.8.1 (December 23, 2026)
+
+### Changed
+- **A message sent during a pause updates the remaining queue.** When you press **Continue queue** after writing, the planner looks at who is still waiting. It keeps speakers who are still relevant, drops those who are not and adds people your message involves. It is planned once, however many messages you wrote. Without a new message, continuing still makes no planning request.
+- Someone who already replied can speak again only when your new message asks or tells them something new. The planner has to quote it.
+- Attendance changes told in your message, such as someone walking out, now count before the queue continues.
+- If that planning request fails, the queue continues as it was, and the next Continue tries again.
+
+### Fixed
+- In Standard mode, continuing a paused follow-up queue no longer runs the follow-up check a second time.
+
+## 1.8.0 (December 23, 2026)
+
+### Added
+- **Pause & Continue Queue.** **Pause after** sets how many replies are generated before the queue waits for you. It is off by default and separate from **Speaker limit**. The remaining speakers are kept, also after a page reload.
+- **Continue queue** and **Stop queue** in the chat bar while paused. You can continue with or without writing a message. Messages you send during a pause do not start a new plan and are included in the replies that follow.
+- Pending speakers are checked again before they reply: attendance, calls and texts, mute, manual overrides, and whether they have already replied. Continuing sends no planning request.
+- With pausing on, a draft in the message box, a message sent mid-reply or a failed request pauses the queue instead of discarding it.
+
+### Changed
+- When a reply is in the wrong character's voice, the remaining speakers are kept. Delete the reply to have that character try again, or continue without them.
+
 ## 1.7.2 (December 21, 2026)
 
 ### Added
 - **Time and date in the compact header.** With **Inject compact cast header** on, the header line is now `[ 🕰️ time | 🗓️ date | 👥 Present | 👤 Cast status ]`. The model continues the clock from the previous header and advances it only as story time passes. Still one line per round, with no extra request.
 - **One header per round with your preset's header too.** With **Inject compact cast header** off, every reply used to repeat the preset's header. Now the first speaker writes it and later speakers in the same round skip it, unless someone arrives, leaves, or a call or text starts or ends. TurnFlow adds no header format of its own in this mode.
-- **One header per round is enforced after generation.** Some presets tell every reply to write the header, which overrode the skip instruction. TurnFlow now removes a header from a later reply in the same round when attendance hasn't changed. Name order, first names, and "none" versus "all present" don't count as changes. A header showing a real change (someone arriving, leaving, a call starting or ending) is kept. A reply is never emptied.
+- **One header per round is enforced after generation.** Some presets tell every reply to write the header. TurnFlow removes a later header in the same round only when it repeats the earlier one. A changed time, place, status or custom field keeps the header. The clock moving up to 5 minutes does not count as a change. A reply is never emptied.
 - **Compact header stays compact.** With **Inject compact cast header** on, extra fields a preset adds (weather, location, day phase) are trimmed to time, date, Present and Cast status. With it off, your preset's fields are left as they are.
 
 ### Changed
 - **TurnFlow only chooses who speaks.** The planner's instructions listed mostly friendly reactions (amusement, teasing, affectionate banter), which could favor pleasant speakers over upset ones. They are now neutral: hurt, jealous, angry or disruptive reactions count the same as friendly ones, and the planner is told not to steer the plot. The story-progress instructions from earlier 1.7.2 builds are removed from both planning and replies.
-- **Your preset controls the writing style.** The per-reply "keep action brief", "minimal action" and "no unnecessary internal monologue" instructions are gone. Reply length settings still apply.
-- **One character per message is checked in code.** After each reply, speech explicitly tagged as another cast member's (`"..." Ben said`, `Ben said, "..."`, `Ben: ...`) is removed from the saved message, with no extra request. Removed text is stored in the message's `extra.turnflowRemoved` in the chat file. If the whole reply is in someone else's voice, it is kept and a warning is shown. Untagged speech and non-English speech tags are not detected.
+- **Your preset controls style and story.** The per-reply "keep action brief", "minimal action" and "no unnecessary internal monologue" instructions are gone. TurnFlow's reply rule only says whose message it is. It neither encourages nor limits events, arrivals or new people. Reply length settings still apply.
+- **One character per message is checked in code, without editing the reply.** If a reply also contains dialogue tagged as another cast member's, TurnFlow shows a warning. If the whole reply is in another character's voice, the queue pauses so later replies do not build on it. No text is deleted, and there is no retry or extra request. Untagged speech and non-English speech tags are not detected.
 - **Contextual NPC entrances** is off by default in new chats, so TurnFlow does not introduce new people on its own. Existing chats keep their saved choice.
 
 ### Fixed
 - **Remote characters stayed active after a call ended.** Saved call and text connections overrode every status line written by a character reply. Only a header inside a user message could end a connection. With **Inject compact cast header** off, the preset's status line, which is always written in replies, could therefore never end a call. A newer Cast status or Remote line (from TurnFlow or the preset) that no longer lists the person as remote now ends the connection. The round in which the call started is protected, so a reply that forgets the caller on the first exchange does not drop a brand-new call.
 - **Copied status lines revived ended calls.** After a hang-up, a reply that copied the old "remote by phone" line made the character eligible again. Remote status from a header is now ignored for a character whose connection ended, until the messages since show new contact with them.
 - **More hang-up wording is recognised**: "end the phone call", "ended the calls", "the line goes dead", "disconnect the call". Status clauses such as "phone call ended", "hung up" or "off the phone" now read as absent instead of remote.
-- **Replies that hang up on someone else** now end that connection, for example a local character who takes the phone and hangs up on the caller.
+- **Endings apply to the right call.** A character who hangs up on the caller ends that connection. "Lisa hung up on Mira. Lewis was still on the other line." ends only Mira's call. Ending a shared speakerphone call ends it for everyone on it.
+- **"Mira hung up" in a status line** now ends the call even in the round it started.
 - **Only two people spoke in larger groups.** A reply's header that listed only some people under Present marked everyone else absent. The rest of the queue was then skipped silently, and those people stayed ineligible on later turns. Being left out of Present no longer counts as leaving for someone TurnFlow already tracks as here. They leave when a header or Cast status says so (departed, left, walked out, went home and similar) or the planner reports it with evidence. The first header of a chat is still authoritative.
-- **Group arrivals were ignored.** "Everyone comes to the lab" names nobody, and planner updates required a quote that names each person, so arrivals were rejected and only the people already there could speak. A group-arrival sentence now counts as evidence for each person the planner lists as arriving. Manual overrides still win, and a group mention without an arrival verb changes nothing.
-- **Quiet texts and calls never expired.** A text exchange rarely "ends" in words, so the person stayed remote indefinitely. A connection now lapses after 3 of your messages with no reply from that person, no mention of them by you, and no contact with them narrated by another character. This also applies when only the status line says remote. Afterwards a copied "remote by text" line is ignored until new contact appears. A manual Remote override keeps them connected.
-- **Replies that start with the previous speaker's lines.** Some models (older DeepSeek models, for example) begin a reply by repeating the last lines of the previous character's message. TurnFlow now removes leading lines copied word for word from the replies just before it, then saves the cleaned message. Only whole copied lines at the start are removed, at least 30 characters in total, and a reply is never emptied. Quotes inside the character's own sentences stay.
-- **New NPCs were called "Unknown Visitor".** Discovery now asks for a plausible name with a role, such as "Aiko (Receptionist)", or a specific role such as "Security Guard", inferred from the scene. If a model still returns a placeholder, TurnFlow uses the role from the NPC's profile instead. An unnamed arrival such as "a voice behind Lisa" is accepted as evidence for that new NPC.
-- **Unidentified voices match existing characters first.** "A voice came from behind Lisa" is now first matched to an existing character or known NPC who plausibly fits the scene. That person can enter and reply in the same turn. A new NPC is created only if nobody fits. One unnamed voice brings in at most one person, and manual overrides still win.
+- **Group arrivals were ignored.** "Everyone comes to the lab" names nobody, so arrivals were rejected. An explicit group arrival now counts for each person the planner lists.
+- **Attendance follows the story in any language.** The planner reads arrivals, departures, reveals and other changes, and states what kind of change it found. TurnFlow checks that the quote is real, that it names the person (or describes a whole group), and that no manual override applies. There is no list of English arrival phrases. Names are matched in scripts without spaces and with common case endings. An unidentified knock, voice or call stays unidentified until the story reveals who it is.
+- **Replies that start with the previous speaker's lines.** Some models paste the previous character's lines at the start of a reply. TurnFlow removes a pasted block of at least two whole consecutive lines, or one line of 120 characters or more. A single shorter repeated line or a quotation stays.
+- **Changes told in a character's reply count too.** You don't need to name or introduce anyone. Earlier builds missed many of these, especially when the reply began with a header or the change came early in a long reply.
+- **Same-round participation.** The existing follow-up check now also reads attendance changes from the round's replies, so someone who just arrived can answer. They are never forced to speak. With follow-ups off, the next turn picks them up.
+- **"Unknown Visitor" in the cast list.** Placeholder people are no longer added or listed. Minor NPCs need a name or role the scene establishes, such as a receptionist you speak to.
 - **Blank replies.** A reply that comes back empty (or with only a header) is removed instead of left in the chat. That speaker is skipped, the rest of the queue continues, and the queue status names who was skipped. There's no automatic retry: an early test build retried, and the forced second attempt sometimes came out in another character's voice, which also wasted a request. When the model was reasoning, the note suggests raising Max Response Length.
 - **Review before replies** now scrolls the panel to the speaker queue when it opens, instead of leaving it at the top of the settings.
 - **Stale queue entries**: a queued remote speaker whose connection ended earlier in the same round is skipped instead of generated.
 
 ### Unchanged
-- No new requests, settings, buttons or prompt text. Detection is deterministic and runs on the existing plan.
+- No new kinds of AI request, settings or buttons. The optional follow-up check can run in a round that would have skipped it when a reply names an absent group member.
 - Manual attendance overrides and group mute still take priority. Run last turn, Review before replies, Stop queue, duplicate-reply protection and Economy Mode behave as before.
 
 ### Tests
-- New `remote.test.mjs` covers the remote lifecycle against the real turn loop, with the compact header on and off, with and without preset status lines.
+- New `remote.test.mjs`, `voice.test.mjs` and `review.test.mjs`. The last one covers an independent review of an earlier 1.7.2 build, including the actual speakers generated and the saved message text.
 
 ## 1.7.1
 - Run last turn runs directly from the chat bar without opening the panel. Review before replies still opens the approval panel.
