@@ -141,7 +141,7 @@ function render(){
  if(pending)bar.append(btn('Continue queue',continueQueue,'sd-mini sd-go'),btn('Stop queue',stopPaused,'sd-mini'));
  else bar.append(btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
  root.replaceChildren();
- const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.8.2','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
+ const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.8.5','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
  const sub=el('div',undefined,'sd-top');const toggle=el('input');toggle.type='checkbox';toggle.checked=st.enabled;toggle.disabled=!!running;
  toggle.addEventListener('change',()=>change(s,x=>x.enabled=toggle.checked));sub.append(field('Enable for this chat',toggle),el('span',st.enabled?'Enabled':'Paused','sd-pill '+(st.enabled?'sd-on':'')));root.append(sub);
  if(blocked){const warn=el('div',blocked+' Disable other directors and native Auto-mode before testing.','sd-warning');root.append(warn);}
@@ -154,7 +154,7 @@ function render(){
  field('Queue mode',select([['auto','Automatic'],['review','Review before replies']],st.mode,v=>change(s,x=>x.mode=v))),
  field('Reply length',select([[0,'Adaptive'],[35,'Brief (35)'],[65,'Medium (65)'],[120,'Detailed (120)'],[200,'Extended (200)'],[300,'Long (300)']],st.words,v=>change(s,x=>x.words=Number(v)))));
  const option=(label,key)=>{const t=el('input');t.type='checkbox';t.checked=!!st[key];t.disabled=!!running;t.addEventListener('change',()=>change(s,x=>x[key]=t.checked));return field(label,t);};
- controls.append(option('Share 260 words per round','shareBudget'),el('p',st.shareBudget?'Large groups get shorter turns. This is a soft target.':Number(st.words)===0?'Short for banter, longer for explanations or emotional scenes. Each speaker gets room to finish.':'Each speaker gets their own word target, regardless of group size.','sd-note'));
+ controls.append(option('Share 260 words per round','shareBudget'),el('p',st.shareBudget?'Gives every speaker a suggested maximum, also with Adaptive. Large groups get shorter replies.':Number(st.words)===0?'No length instruction is sent. Your preset, the card and the scene decide.':'A suggested maximum for each speaker, not a quota.','sd-note'));
  const participation=select([['reserved','Reserved'],['natural','Natural'],['lively','Lively']],st.participation,v=>change(s,x=>x.participation=v));
  participation.disabled=!!running;
  controls.append(field('Conversation participation',participation),option('Check for follow-up reactions', 'reactionCheck'));
@@ -296,7 +296,7 @@ async function discoverNpcs(run,s,state,index){
 }
 async function triggerVirtual(run,live,npc,current,words,contact){
  const result=npcReplyPrompt({npc,override:headerRule(live.chat,run.userIndex,run.compactHeader),chat:live.chat,roster:current.roster,words,contact:null,userName:live.c.name1??'Player',lore:run.lore??[]});
- result.systemPrompt+=channelNote(run.links,npc.id,contact?.action);
+ result.systemPrompt+=channelNote(run.links,npc.id,contact?.action,npc.status==='remote');
  const native=await import('/script.js');
  const add=live.c.addOneMessage??native.addOneMessage;
  const persist=native.saveChatConditional??live.c.saveMetadata;
@@ -362,7 +362,7 @@ async function triggerSpeaker(run,id,words){
  console.debug('[TurnFlow] Forced card:',target.name,'characterId:',target.characterId,'avatar:',target.id);
  // The card itself owns identity. Do not force a different name in the model prompt.
  if(run.compactHeader&&!inject)throw Error('SillyTavern cannot inject a cast header on this build. Turn off Inject compact cast header to use your preset.');
- const note=inject?'Portray only the currently active character card, {{char}}. '+ONE_VOICE+' '+lengthRule(words)+' No routing tags, speaker labels or extra character responses. Follow the active preset and character card for style and story. End after your own turn. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action)+' '+headerRule(live.chat,run.userIndex,run.compactHeader):'';
+ const note=inject?ONE_VOICE+(words>0?' '+lengthRule(words):'')+' No routing tags or speaker labels. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action,selected.status==='remote')+' '+headerRule(live.chat,run.userIndex,run.compactHeader):'';
  inject?.(INJECTION,note,1,0,false,0);
  try{
   // A blank reply means the model had nothing to say as this character (or ran out of response length).
@@ -448,7 +448,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null){
   const now=session();if(forced||now?.key!==run.key)return;
   const cur=settings(now),origin=replanned?index:resume.origin;
   cur.pending={origin,date:dateOf(now.chat,origin),asked:replanned?index:asked,askedDate:replanned?dateOf(now.chat,index):resume.askedDate??resume.date,earlier:[...earlier],reacted:!!run.reacted,queue:[...new Set([...(run.conflict?[run.conflict]:[]),...view.queue])],
-   done:[...new Set([...already,...view.completed])].filter(id=>id!==run.conflict),contacts:run.contacts,newNpcIds:run.newNpcIds??[],words:run.words};
+   done:[...new Set([...already,...view.completed])].filter(id=>id!==run.conflict),contacts:run.contacts,newNpcIds:run.newNpcIds??[]};
   save(now,cur);run.held=true;
  }
  // already: replied to the current message. earlier: replied to the messages before it while this queue was paused.
@@ -554,7 +554,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null){
   words=replyTarget(state,firstCount+already.size+reserve);
   if(resume)earlier=spoken;
   }
-  if(!replanned){already=new Set(resume.done);words=resume.words;run.reacted=resume.reacted;allowReactions=await pickUp()&&!run.reacted;}
+  if(!replanned){already=new Set(resume.done);words=replyTarget(state,resume.done.length+resume.queue.length);run.reacted=resume.reacted;allowReactions=await pickUp()&&!run.reacted;}
   run.planned=true;
   function written(){return live.chat.slice(asked).filter((m,i)=>m.is_user&&!m.is_system&&(i>0||asked===index)).map(m=>String(m.mes??'')).join('\n');}
   function followUps(){return !forced&&state.mode==='auto'&&state.participation!=='reserved'&&state.reactionCheck;}
@@ -584,7 +584,6 @@ async function runTurn(s,index,manual=false,forced=null,resume=null){
    return followUps();
   }
   async function drainQueue(targetWords){
-   run.words=targetWords;
    while(view.queue.length){
     checkRun(run);
     if(run.limit>0&&run.sent>=run.limit){run.paused=true;return;}

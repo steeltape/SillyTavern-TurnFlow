@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.8.5 (December 23, 2026)
+
+### Fixed
+- **Remote characters narrating a room they are not in.** Someone on a call or texting is now told that they are elsewhere: their actions, thoughts and surroundings are their own, and they know only what reaches them through the call or messages. This also applies when only the cast status line says they are remote.
+
+### Changed
+- When choosing speakers, the planner now counts a meaningful action, thought, emotional reaction or narration as a turn, not only dialogue. It is also told that choosing nobody is right when the moment has reached a natural close. No extra requests.
+
+## 1.8.4 (December 23, 2026)
+
+### Changed
+- **New wording for the one-character rule.** It now says that a reply can include the character's dialogue, actions, thoughts, emotions, body language and surroundings, as the preset calls for. Other characters still speak and decide in their own messages, and the user writes their own. It replaces three overlapping "only this character" instructions. Nothing else changed.
+
+## 1.8.3 (December 23, 2026)
+
+### Changed
+- **Adaptive sends no length instruction.** Your preset, the card, the conversation and the model decide how long a reply is. Its old text suggested one-line answers and 80 to 250 words of dialogue for big moments.
+- Removed the repeated instructions to stop or end the turn from every reply. The one-character-per-message rule is unchanged.
+- The fixed options are sent as "Suggested length: up to N words. It does not need to be filled."
+
+### Fixed
+- A paused queue kept the word target from when it was planned. Changing Reply length or turning off **Share 260 words per round** during a pause now applies to the next reply.
+
 ## 1.8.2 (December 23, 2026)
 
 ### Fixed

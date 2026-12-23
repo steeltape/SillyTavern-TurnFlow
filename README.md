@@ -1,6 +1,6 @@
 # TurnFlow — AI Group Chat Director
 
-**SillyTavern extension by steeltape · v1.8.2 · Formerly Scene Director**
+**SillyTavern extension by steeltape · v1.8.5 · Formerly Scene Director**
 
 TurnFlow uses your connected AI model to decide who has a reason to speak after your message. Each selected speaker gets a separate message. Someone can answer a question, a friend can chime in, and the rest of the room can stay quiet. You can also review the speaking order before anyone replies.
 
@@ -198,9 +198,9 @@ Discovery considers up to 32 books and 14 relevant entries, accepts up to four n
 
 ## Writing and length
 
-Start with **Adaptive**. A joke can take one line. A difficult explanation can take several paragraphs, roughly 80–250 words when needed. Fixed options are Brief (35), Medium (65), Detailed (120), Extended (200) and Long (300). These are soft prose targets per speaker. The header is extra.
+Start with **Adaptive**. TurnFlow then sends no length instruction, so your preset, the card and the scene decide. If replies are too short or too long, change the length wording in your preset. Fixed options are Brief (35), Medium (65), Detailed (120), Extended (200) and Long (300). Each is a suggested maximum per speaker, not a quota, and TurnFlow does not enforce it.
 
-For a fast group exchange, enable **Share 260 words per round**. TurnFlow splits a soft budget across speakers. Four speakers might get about 65 words each, or less when reserving room for follow-ups. Disable sharing for longer individual answers. The model can exceed targets.
+For a fast group exchange, enable **Share 260 words per round**. It is off by default. While on, it also replaces Adaptive with a number. TurnFlow splits a soft budget across speakers. Four speakers might get about 65 words each, or less when reserving room for follow-ups. Disable sharing for longer individual answers. The model can exceed targets.
 
 **Response tokens** limit how much the model can generate. Increasing that ceiling can help a cut-off reply finish. It does not force longer dialogue. **Context size** controls how much history and prompt material can fit. Leave room for the header, dialogue and any reasoning your provider counts toward the output limit.
 
@@ -265,6 +265,7 @@ node tests/review.test.mjs
 node tests/pause.test.mjs
 node tests/pause-message.test.mjs
 node tests/pause-count.test.mjs
+node tests/length.test.mjs
 ```
 
 Tests exercise attendance, speaker identity, direct contact, NPC discovery, participation, reply targets and a simulated mobile viewport. Before publishing, repeat the first conversation with a connected model and open the panel on a physical phone.

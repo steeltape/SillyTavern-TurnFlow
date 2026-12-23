@@ -227,7 +227,7 @@ export function withoutRepeats(raw,queue,roster,spoken,written){
  return queue.filter(id=>!spoken.has(id)||again.has(id));
 }
 // TurnFlow only decides who speaks next. Tone, events and plot belong to the preset, cards and model.
-export const NEUTRAL='You decide only WHO speaks now, not where the story goes. Upset, jealous, hurt, angry, awkward or disruptive reactions count exactly as much as friendly ones. Never leave someone out to keep a scene pleasant, and never pick someone to steer the plot.';
+export const NEUTRAL='You decide only WHO speaks now, not where the story goes. Upset, jealous, hurt, angry, awkward or disruptive reactions count exactly as much as friendly ones. Never leave someone out to keep a scene pleasant, and never pick someone to steer the plot. A turn does not need dialogue: a meaningful action, thought, emotional reaction or piece of narration counts as speaking. When the moment has reached a natural close, selecting nobody is right.';
 export const PARTICIPATION={
  reserved:'RESERVED: Prefer directly addressed people and the necessary speaker. Add an unaddressed person only when the moment strongly affects them. Silence is normal.',
  natural:'NATURAL: Direct respondents are not the entire conversation. Individually consider every eligible witness, including unaddressed people. Select those with a personal stake in what was just said or done, and those who would plausibly respond, judged by personality, relationships and history. Their names do not need to be mentioned. Do not manufacture reactions from every listener.',
@@ -271,15 +271,14 @@ Return JSON: {"speakers":["exact-id"],"updates":[{"id":"exact-id","status":"remo
 
 export function replyTarget(state,count,used=0){
  const target=Number(state.words)||0;
- if(!state.shareBudget)return target;
+ if(state.shareBudget!==true)return target;
  const share=Math.max(12,Math.floor(Math.max(0,260-used)/Math.max(1,count)));
  return Math.min(target||260,share);
 }
 // Style belongs to the preset. This rule only sets whose message it is; voice.mjs warns when a reply breaks it.
-export const ONE_VOICE='This message belongs to one character. Other cast members reply in their own separate message: never write dialogue or decisions for them or the user, even if they were just addressed.';
-export function lengthRule(words){
- return (words>0?'Aim for up to '+words+' words of prose, using less for a simple reaction.':'Adapt length to the scene. A brief answer or joke can be one line. For a confession, explanation, argument, story or major decision, allow several paragraphs of dialogue, roughly 80–250 words when warranted. No need to fill a quota.')+' Finish the thought and stop before another speaker answers.';
-}
+export const ONE_VOICE='This reply belongs to {{char}}. It can include their dialogue, actions, thoughts, emotions and body language, the surroundings and what happens around them, as the preset calls for. Other cast members speak and decide in their own messages, and the user writes their own.';
+// Adaptive (0) sends nothing: the preset, card, conversation and model decide. A number is only a suggested ceiling.
+export function lengthRule(words){return words>0?'Suggested length: up to '+words+' words. It does not need to be filled.':'';}
 
 // Some models (older DeepSeek, for example) start a reply by pasting lines of the previous speaker's message.
 // Only an unmistakable copy is removed: whole consecutive lines, at least two of them (or one very long one).

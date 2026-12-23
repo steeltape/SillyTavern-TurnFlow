@@ -1,4 +1,4 @@
-# TurnFlow 1.8.2: handover for review
+# TurnFlow 1.8.5: handover for review
 
 Date: December 23, 2026. Author: steeltape. Written by Claude, who made the 1.7.2 changes.
 
@@ -30,7 +30,7 @@ A SillyTavern group-chat extension. After each user message it asks the model wh
 | `economy.mjs` | Economy Mode prompt, planner requests, `headerRule`, `tidyHeader` |
 | `npc.mjs` | Lorebook and cardless NPC discovery and replies |
 | `voice.mjs` | New. `voiceCheck` detects speech tagged as another character's. It never edits text |
-| `tests/` | Thirteen Node test files |
+| `tests/` | Fourteen Node test files |
 
 `CHANGELOG.md` lists every 1.7.2 change. There is no git history.
 
@@ -60,7 +60,7 @@ A SillyTavern group-chat extension. After each user message it asks the model wh
 - **Attendance:** being left out of `Present:` no longer removes someone already tracked as present. Changes are read by the planner in any language and checked structurally.
 - **Headers:** one per round, enforced after generation. TurnFlow's own header adds time and date and drops extra fields.
 - **Planner:** neutral wording (`NEUTRAL`, `PARTICIPATION`).
-- **Reply note:** the "keep action brief", "minimal action" and "no unnecessary internal monologue" rules were removed. `ONE_VOICE` replaced them.
+- **Reply note:** the "keep action brief", "minimal action" and "no unnecessary internal monologue" rules were removed. `ONE_VOICE` replaced them. Since 1.8.4 it says what a turn may contain (dialogue, actions, thoughts, surroundings) instead of listing what is forbidden. On a local Qwen model this gave replies at least as long as the old wording; GLM was not tested.
 - **Blank replies:** removed and skipped, with a warning.
 - **NPCs:** placeholder people are not listed, unidentified voices and knocks are left open, and **Contextual NPC entrances** is off by default in new chats.
 - **Review mode:** the panel scrolls to the queue.
@@ -88,13 +88,13 @@ A SillyTavern group-chat extension. After each user message it asks the model wh
 5. **Clock changes of up to 5 minutes** in one round count as a repeated header. Larger changes keep it.
 6. **With the compact header on**, only time, date, Present and Cast status are kept, at the owner's request. With it off, custom fields stay.
 7. **Limited planner context:** 600 characters of a card's description, 350 of personality and 250 of scenario. A relationship described later in a card can be missed.
-8. **Adaptive length guidance** (about 80 to 250 words for big moments) is unchanged from 1.7.1. This is a separate design decision for the owner.
+8. **Adaptive length** sends no instruction since 1.8.3, by the owner's decision. The bundled preset still has its own pacing text, which was left alone.
 9. **Cardless minor NPCs** is still on by default. Saved choices are preserved.
 10. Swipes and manual regenerations skip the cleanup and voice check.
 
 ## Testing
 
-All thirteen suites passed on Node 24 with a simulated SillyTavern. `tests/review.test.mjs` covers the independent review, changes told by the AI, and 16 languages (142 cases). These tests check TurnFlow's handling of planner answers, not how well a model understands each language.
+All fourteen suites passed on Node 24 with a simulated SillyTavern. `tests/review.test.mjs` covers the independent review, changes told by the AI, and 16 languages (142 cases). These tests check TurnFlow's handling of planner answers, not how well a model understands each language.
 
 There are no new kinds of AI request and no retries. The optional follow-up check can run in a round that would have skipped it when a reply names an absent group member. New people without a card are recognized on the next user turn, not in the same round.
 

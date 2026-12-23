@@ -213,14 +213,17 @@ export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
  const contacts=[...changes.values()].sort((a,b)=>Number(explicit.some(x=>x.id===b.id))-Number(explicit.some(x=>x.id===a.id))).filter(x=>!['private','share'].includes(x.action)||plan.queue.includes(x.id)||explicit.some(e=>e.id===x.id));
  return {contacts,links,closed,ended:endedAt};
 }
-export function channelNote(links,id,action){
+// A remote character narrates their own place. The room the others share is known only through the channel.
+const away=channel=>' You are elsewhere, not in the room with the people there. Any actions, thoughts and surroundings you describe are your own, where you are. You know only what reaches you '+(channel==='message'?'in the messages':channel==='video'?'through the video call':channel?'by voice on the call':'through your connection')+', so do not narrate the scene you are not in.';
+export function channelNote(links,id,action,remote=false){
  const link=links?.[id];
  const all=describe(links??{});
- if(!all.length)return '';
+ // Remote by the status line alone, without a tracked call or text.
+ if(!all.length)return remote?away():'';
  const rules=' Fictional connections: '+JSON.stringify(all)+'. Never move remote people into the room. Local characters cannot hear private remote speech or see private texts. They may react to shared audio or messages shown to them. Nobody answers for the player.';
- if(!link)return rules;
+ if(!link)return rules+(remote?away():'');
  if(link.pending)return rules+' Describe only an incoming '+link.channel+' call from you. Leave accepting it to the player. No conversation yet.';
- return rules+' You are remote by '+link.channel+'. '+(action==='initiate'||(action==='incoming'&&link.channel==='message')?'Initiate the contact in your own voice.':'Respond naturally through that channel.')+' For messages, write the actual message. For calls, speak as yourself.';
+ return rules+' You are remote by '+link.channel+'. '+(action==='initiate'||(action==='incoming'&&link.channel==='message')?'Initiate the contact in your own voice.':'Respond naturally through that channel.')+' For messages, write the actual message. For calls, speak as yourself.'+away(link.channel);
 }
 export function finishLink(text,link){
  return link&&ended(body(text),link.channel);
