@@ -29,3 +29,8 @@
 }
 #turnflow-panel .sd-field .sd-select{max-width:58%;min-width:0;text-overflow:ellipsis}
 @media(max-width:360px){.sd-bar{gap:4px;padding:5px}.sd-bar .sd-mini{padding:4px 5px}}
+
+/* Optional communication display. Uses the active theme's colors. Only replies by call or text are framed. */
+#chat .mes[data-turnflow-label] .mes_text{border:1px solid var(--SmartThemeBorderColor,#565b66);border-left:3px solid var(--SmartThemeQuoteColor,#83bcf3);border-radius:8px;padding:6px 10px 8px;margin:4px 0;box-sizing:border-box;max-width:100%;overflow-wrap:anywhere}
+#chat .mes[data-turnflow-label] .mes_text::before{content:var(--turnflow-label);display:block;font-size:.78em;line-height:1.4;opacity:.8;margin-bottom:4px}
+#chat .mes[data-turnflow-channel=group] .mes_text,#chat .mes[data-turnflow-channel=text] .mes_text{border-left-style:dashed}

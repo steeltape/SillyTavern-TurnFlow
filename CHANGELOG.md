@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.9.5 (December 24, 2026)
+
+### Fixed
+- **A character's header can describe their own place, alone or with others, without changing the user's scene.** If it says the user is remote, the people it lists are no longer counted as being with the user, and stay in touch.
+- After such a header, the next speaker in the scene can write the scene's header again.
+- **The communication label follows the finished reply.** A header that shows the writer texting or calling sets the label, also without a recorded connection. A plan that quotes a reply as remote contact labels it too.
+
+## 1.9.4 (December 24, 2026)
+
+### Added
+- **Communication display (optional, off by default).** Labels and lightly frames replies by group text, private text, phone or video call, with a combined label for someone who is also in the scene. Message text, presets and prompts are not touched.
+
+### Changed
+- **Manual Absent is now only about the scene.** That character can still be called, texted, or write in a group chat. Mute still excludes a character everywhere.
+
+## 1.9.3 (December 24, 2026)
+
+### Added
+- **Edit a paused queue in any mode.** Reorder, remove or add speakers, then continue.
+- **Pause queue** while a turn is running. It finishes the current reply and keeps everyone who is waiting. **Stop queue** still clears the queue, and now says who did not speak.
+- After an error, the remaining speakers stay in a paused queue instead of being listed but lost.
+
+### Fixed
+- **Group chat members no longer join conversations they cannot hear.** The planner says whether the moment is in person, in the chat, or both. Members elsewhere stay in the group and are asked again when the chat resumes. One of them can still send a new message when the story gives a reason.
+- Writing in a group chat no longer marks an absent member as present in the scene.
+- **Clear manual overrides** can no longer be undone by a running turn, and **Forget absent dynamic NPCs** also works for NPC types that are switched off. Both say what changed.
+
+## 1.9.2 (December 24, 2026)
+
+### Fixed
+- **"Absent" and "remote" now only mean "not in the scene the user is in".** Characters and the planner are told that people stay where the story last placed them, alone or together, until the story moves them.
+- People at another place can act and talk face to face there while they write in a group chat, text or call.
+- A scene header that a character writes about their own location no longer changes who is with the user.
+- TurnFlow no longer tells group chat members how to fill in the preset's scene header.
+
 ## 1.9.1 (December 24, 2026)
 
 ### Changed

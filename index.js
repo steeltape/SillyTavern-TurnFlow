@@ -1,8 +1,9 @@
-import {direct,groupNote,groupRule,withChannels,route,channelNote,endedBy,reconcile} from './channels.mjs';
+import {direct,groupNote,groupRule,privately,withChannels,route,channelNote,endedBy,reconcile} from './channels.mjs';
 import {planLimit,prose,tidyHeader,combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
-import {withPaused,withoutRepeats,mayReturn,returnersIn,groupFrom,withTexting,carryOnOrder,previousSpeaker,namedAbsent,ONE_VOICE,stripEcho,lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
-import {NPC_LIMIT,bookNames,loreEntries,mergeRoster,discoveryPrompt,validateDiscovery,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
+import {placed,reachable,named,mentionAt,groupTalk,withPaused,withoutRepeats,mayReturn,returnersIn,groupFrom,withTexting,carryOnOrder,previousSpeaker,namedAbsent,ONE_VOICE,WHERE,sceneHeader,stripEcho,lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
+import {NPC_LIMIT,npcId,bookNames,loreEntries,mergeRoster,discoveryPrompt,validateDiscovery,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
 import {voiceCheck} from './voice.mjs';
+import {channelOf,labelOf,mark,paint} from './display.mjs';
 const KEY='sceneDirectorV1', INJECTION='turnflow-speaker';
 const ctx=()=>globalThis.SillyTavern?.getContext?.();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -24,7 +25,7 @@ function session(){
  const key=String(group.id)+'|'+String(c.chatId??group.chat_id??'');
  const base={c,group,key,chat:c.chat??[]};
  const st=settings(base);
- return {...base,roster:withTexting(mergeRoster(rosterFrom(group,c.characters),st.npcs,st),st.groupChat)};
+ return {...base,roster:withTexting(mergeRoster(rosterFrom(group,c.characters),st.npcs,st),st.groupChat,st.links)};
 }
 function settings(s){
  const old=s.c.chatMetadata?.[KEY]??fallback.get(s.key)??{};
@@ -40,22 +41,31 @@ function save(s,data){
  }else fallback.set(s.key,clone(data));
 }
 function currentAttendance(s,st){
- const header=latestHeader(s.chat);
+ const {header,others,moved}=sceneHeader(s.chat,{roster:s.roster,attendance:st.attendance,overrides:st.overrides,others:st.others,user:s.c.name1,author:m=>answeredId(m,s.roster)});
  const changed=header?.signature!==st.header;
  const states=changed&&header?readAttendance(header,s.roster,st.attendance):readAttendance(null,s.roster,st.attendance);
- // Someone texting in the group chat stays where they were, whatever a status line written in the chat says.
- if(changed&&header)for(const m of s.roster){
-  const before=st.attendance[m.id]??'present',own=answeredId(s.chat[header.index],s.roster)===m.id;
-  if(m.texting&&!st.links?.[m.id]&&(states[m.id]==='remote'||own&&before==='absent'))states[m.id]=before;
+ // Group chat members keep their physical attendance, whatever a status line says about the chat. While the talk is in
+ // person, a header can still bring one in by newly listing them, or say that they are only remote. Being left out of
+ // a header proves nothing. A header the user wrote always counts.
+ if(changed&&header&&st.groupChat){
+  const at=s.chat[header.index],scene=st.groupChat.now==='scene',listed=new Set(named(header.present??'',s.roster)),old=new Set(named(latestHeader(s.chat.slice(0,header.index))?.present??'',s.roster));
+  for(const m of s.roster){
+   const id=m.id,after=states[id];if(!m.texting||st.links?.[id]||after==='absent')continue;
+   const before=st.attendance[id]??(listed.has(id)?'present':'absent'),out=['absent','remote'].includes(before);
+   if(after==='remote')states[id]=!out&&(scene||at.is_user)&&!listed.has(id)?'absent':before;
+   else if(out&&!at.is_user&&!(scene&&!st.groupChat.starts?.includes(id)&&(listed.has(id)&&!old.has(id)||after==='entering')))states[id]=before;
+  }
  }
  // Attendance tracking is independent of the optional header injection: preset headers count too.
  const r=reconcile({chat:s.chat,header,states,links:st.links,ended:st.ended,overrides:st.overrides,roster:s.roster});
- return {header,states:r.states,links:r.links,ended:r.ended,roster:effective(s.roster,r.states,st.overrides),changed};
+ // Their own header puts them elsewhere: out of the user's scene, still in touch.
+ for(const id of moved){r.states[id]=!r.links[id]&&s.roster.some(c=>c.id===id&&c.texting)?'absent':'remote';delete r.ended?.[id];}
+ return {header,others,states:r.states,links:r.links,ended:r.ended,roster:effective(withTexting(s.roster,st.groupChat,r.links),r.states,st.overrides),changed};
 }
 // Save the reconciled state so the queue, the panel and the next step all use the same attendance.
 function syncAttendance(s,run){
  const st=settings(s),a=currentAttendance(s,st);
- run.links=st.links=a.links;st.ended=a.ended;st.attendance=a.states;st.header=a.header?.signature??'';save(s,st);
+ run.links=st.links=a.links;st.ended=a.ended;st.attendance=a.states;st.header=a.header?.signature??'';st.others=a.others;save(s,st);
  return a;
 }
 // A paused queue lives in the chat's metadata, so it survives a reload. Anyone who has replied since the
@@ -86,7 +96,50 @@ function continueQueue(){
  if(hasDraft()){toast('Send or clear your draft first. The queue is still paused.');return;}
  return runTurn(s,latestUser(s.chat),true,null,pending);
 }
+// Change who is waiting in a paused queue. An empty queue is the same as Stop.
+function editPaused(s,fn){
+ const st=settings(s),p=activeRun?null:pendingOf(s,st);if(!p){render();return;}
+ const before=new Set(p.queue);notice=null;fn(p.queue,st);
+ if(!p.queue.length){stopPaused();return;}
+ // Someone added now is owed a turn, whatever they said earlier in the round.
+ const counts=replyCounts(s.chat,p.origin,s.roster),added=p.queue.filter(id=>!before.has(id));
+ st.pending={...st.pending,queue:p.queue,done:p.done,counts:{...st.pending.counts,...Object.fromEntries(added.map(id=>[id,counts[id]??0]))}};
+ // A member who is elsewhere writes to the group chat.
+ for(const id of added)if(s.roster.some(c=>c.id===id&&c.quiet))st.groupChat.starts=[...new Set([...(st.groupChat.starts??[]),id])];
+ save(s,st);render();
+}
+// Finish the current reply and keep everyone who is still waiting.
+function pauseRun(){if(!activeRun||activeRun.cancelled||activeRun.hold)return;activeRun.hold=true;update('Pausing after current reply');}
 function stopPaused(){const s=session();if(!s||activeRun)return;dropPending(s.key);view={chatKey:s.key,phase:'Stopped',queue:[],completed:[],reason:'',error:''};render();}
+// Optional communication display: one switch for all chats, off unless the user turns it on.
+const showsChannels=c=>c?.extensionSettings?.turnFlowDisplay===true;
+function repaint(){const c=ctx();try{paint(c?.chat,showsChannels(c));}catch(e){console.warn('[TurnFlow] Communication display:',e);}}
+// For someone in the scene, headers about other places do not count as this round's header.
+const elsewhereFor=(s,speaker)=>['absent','remote'].includes(speaker.status)?new Set():placed(settings(s).others);
+// The finished reply may show the channel itself: its header can put the writer elsewhere, texting or calling.
+function heard(now,message,expected){
+ const own=latestHeader([message]);if(!own)return expected;
+ const a=currentAttendance(now,settings(now)),me=a.roster.find(c=>c.id===answeredId(message,a.roster));if(!me)return expected;
+ const place=placed(a.others).has(now.chat.indexOf(message));
+ const found=channelOf(place&&me.status!=='absent'?{...me,status:'remote'}:me,a.links,own,{user:now.c.name1,roster:a.roster,place});
+ return !found.length||found.join()==='remote'&&(expected.length||me.status!=='remote')?expected:found;
+}
+// A plan that reads a reply as a call or text quotes it. That reply gets its label too, without another request.
+async function creditChannels(now,raw,updates,opened){
+ if(!showsChannels(now.c))return;
+ const src=String(raw),group=opened?JSON.parse(src.slice(src.indexOf('{'),src.lastIndexOf('}')+1)).group:null,cast=now.roster;let changed=false;
+ for(const [quote,fits,kind] of [...(group?[[group.evidence,id=>opened.members.includes(id),'group']]:[]),...updates.filter(u=>u.status==='remote').map(u=>[u.evidence,id=>id===u.id,'remote'])]){
+  const text=String(quote??'').trim(),m=text.length>2&&now.chat.slice(-10).findLast(m=>!m.is_system&&String(m.mes).includes(text));
+  if(!m||m.is_user||labelOf(m).length)continue;
+  const who=cast.find(c=>c.id===answeredId(m,cast)),st=settings(now);if(!who||!fits(who.id))continue;
+  changed=mark(m,[...(kind==='group'&&['present','entering','leaving','idle'].includes(st.overrides[who.id]??st.attendance[who.id])?['person']:[]),kind])||changed;
+ }
+ if(changed)await keepLabels(now);
+}
+async function keepLabels(now){
+ try{await (now.c.saveChat??now.c.saveChatConditional)?.();}catch(e){console.warn('[TurnFlow] Could not save the label:',e);}
+ repaint();
+}
 function guard(s){
  if(!s)return 'Open a group chat.';
  if(Number(s.group.activation_strategy)!==2)return 'Set group Reply Order to Manual to prevent native duplicate replies.';
@@ -113,7 +166,10 @@ const el=(tag,txt,cls)=>{const e=document.createElement(tag);if(txt!==undefined)
 function btn(txt,action,cls='sd-btn'){const b=el('button',txt,cls);b.type='button';b.addEventListener('click',action);return b;}
 function select(options,value,action){const s=el('select',undefined,'sd-select');for(const [v,t]of options){const o=el('option',t);o.value=String(v);s.append(o);}s.value=String(value);s.addEventListener('change',()=>action(s.value));return s;}
 function field(label,control){const row=el('label',undefined,'sd-field');row.append(el('span',label),control);return row;}
-function change(s,fn){const st=settings(s);fn(st);save(s,st);render();}
+// A line in the panel, next to the button that was pressed. SillyTavern's own toasts sit behind the open panel.
+let notice=null;
+function tell(s,at,text){notice={key:s.key,at,text};render();}
+function change(s,fn){notice=null;const st=settings(s);fn(st);save(s,st);render();}
 function title(t){return el('h3',t,'sd-section');}
 function toast(msg){globalThis.toastr?.warning?.(msg,'TurnFlow');}
 function update(phase,more={}){view={...view,phase,...more};render();}
@@ -143,21 +199,26 @@ function showPanel(visible){
  if(opening){root.scrollTop=0;requestAnimationFrame(fitPanel);}
 }
 function render(){
+ repaint();
  if(!root||!bar)return;
  const s=session();bar.hidden=!s;if(!s){showPanel(false);return;}showPanel(panelOpen);
  const st=settings(s),a=currentAttendance(s,st),blocked=guard(s);
  let v=view.chatKey===s.key?view:{phase:'Ready',queue:[],completed:[],reason:'',error:''};
  const running=activeRun?.key===s.key,pending=running?null:pendingOf(s,st);
  if(pending)v={...v,phase:v.phase.startsWith('Paused')?v.phase:'Paused',queue:pending.queue,completed:pending.done};
+ const canPause=running&&!previewResolver&&!activeRun.single&&!activeRun.hold&&!activeRun.cancelled;
  bar.replaceChildren();
  const open=btn('TurnFlow',()=>{panelOpen=!panelOpen;render();},'sd-bar-title');open.setAttribute('aria-expanded',String(panelOpen));
  const lastIdx=latestUser(s.chat);const replied=lastIdx<0?0:new Set(s.chat.slice(lastIdx+1).filter(m=>!m.is_user&&!m.is_system&&String(m.mes??'').trim()).map(m=>spoke(m,a.roster)||m.name).filter(Boolean)).size;
  const status=el('span',running?v.phase:pending?'Paused · '+pending.queue.length+' left':st.enabled?'On · '+eligible(a.roster).length+' eligible'+(replied?' · '+replied+' replied':''):'Off','sd-bar-status');
  bar.append(open,status);
  if(pending)bar.append(btn('Continue queue',continueQueue,'sd-mini sd-go'),btn('Stop queue',stopPaused,'sd-mini'));
- else bar.append(btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
+ else{
+  if(canPause)bar.append(btn('Pause queue',pauseRun,'sd-mini'));
+  bar.append(btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
+ }
  root.replaceChildren();
- const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.9.1','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
+ const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.9.5','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
  const sub=el('div',undefined,'sd-top');const toggle=el('input');toggle.type='checkbox';toggle.checked=st.enabled;toggle.disabled=!!running;
  toggle.addEventListener('change',()=>change(s,x=>x.enabled=toggle.checked));sub.append(field('Enable for this chat',toggle),el('span',st.enabled?'Enabled':'Paused','sd-pill '+(st.enabled?'sd-on':'')));root.append(sub);
  if(blocked){const warn=el('div',blocked+' Disable other directors and native Auto-mode before testing.','sd-warning');root.append(warn);}
@@ -202,7 +263,13 @@ function render(){
  }
  const npcControls=el('div',undefined,'sd-controls');
  npcControls.append(option('Lorebook characters', 'loreNPCs'),option('Cardless minor NPCs','minorNPCs'),option('Contextual NPC entrances','introductions'));
- root.append(controls,title('Dynamic NPCs'),npcControls,el('p','Discovers NPCs from active lore and scene context. New incidental characters are optional, never a fixed cast list.','sd-note'));
+ const looks=el('div',undefined,'sd-controls');
+ if(s.c.extensionSettings){
+  const shown=el('input');shown.type='checkbox';shown.checked=showsChannels(s.c);
+  shown.addEventListener('change',()=>{s.c.extensionSettings.turnFlowDisplay=shown.checked;s.c.saveSettingsDebounced?.();render();});
+  looks.append(title('Communication display'),field('Label calls and texts',shown),el('p','Adds a small label and frame to replies by call or text, from now on. For all chats. Leave off if your preset already formats them.','sd-note'));
+ }
+ root.append(controls,looks,title('Dynamic NPCs'),npcControls,el('p','Discovers NPCs from active lore and scene context. New incidental characters are optional, never a fixed cast list.','sd-note'));
  if(s.c.extensionSettings&&!running)root.append(btn('Use NPC options as global defaults',()=>{s.c.extensionSettings.sceneDirectorDynamicDefaults={loreNPCs:st.loreNPCs,minorNPCs:st.minorNPCs,introductions:st.introductions};s.c.saveSettingsDebounced?.();globalThis.toastr?.success?.('Saved defaults for new chats.','TurnFlow');},'sd-btn sd-secondary'));
  root.append(el('p','The speaker limit is a maximum. Characters can stay quiet.','sd-note'));
  if(Object.keys(a.links).length){
@@ -210,13 +277,13 @@ function render(){
   for(const link of Object.values(a.links)){
    const row=el('div',undefined,'sd-field');
    row.append(el('span',link.name+' · '+link.channel+(link.pending?' · ringing':link.shared?' · shared':' · private')));
-   if(!running)row.append(btn('End',()=>change(s,x=>{x.links={...a.links};delete x.links[link.id];x.ended={...a.ended,[link.id]:s.chat.length-1};x.attendance={...a.states,[link.id]:'absent'};x.header=a.header?.signature??'';}),'sd-mini'));
+   if(!running)row.append(btn('End',()=>change(s,x=>{x.links={...a.links};delete x.links[link.id];x.ended={...a.ended,[link.id]:s.chat.length-1};x.attendance={...a.states,[link.id]:'absent'};x.header=a.header?.signature??'';x.others=a.others;}),'sd-mini'));
    root.append(row);
   }
  }
  if(st.groupChat?.members?.length){
   const row=el('div',undefined,'sd-field');
-  row.append(el('span',a.roster.filter(c=>c.texting).map(c=>c.name).join(', ')));
+  row.append(el('span',a.roster.filter(c=>c.texting).map(c=>c.name).join(', ')+(st.groupChat.now==='scene'?' · not in use right now':'')));
   if(!running)row.append(btn('End',()=>change(s,x=>{x.groupChat=null;}),'sd-mini'));
   root.append(title('Group text chat'),row);
  }
@@ -227,25 +294,42 @@ function render(){
   const row=el('div',undefined,'sd-cast-row');const label=el('div',undefined,'sd-name');
   label.append(el('strong',c.name),el('small',c.muted?'Muted in group':(c.virtual?(c.source==='lore'?'Lorebook · ':'Minor NPC · '):'Card · ')+(c.overridden?'Manual override':c.status+' · automatic')+(c.texting?' · in group text':'')));
   const options=[['auto','Auto · '+a.states[c.id]],...STATES.map(t=>[t,t[0].toUpperCase()+t.slice(1)])];
-  const sel=select(options,c.overridden?c.status:'auto',val=>change(s,x=>{if(val==='auto')delete x.overrides[c.id];else {x.overrides[c.id]=val;if(val!=='remote'&&x.links)delete x.links[c.id];}}));sel.disabled=!!running;
+  const sel=select(options,c.overridden?c.status:'auto',val=>change(s,x=>{if(val==='auto')delete x.overrides[c.id];else {x.overrides[c.id]=val;if(!['remote','absent'].includes(val)&&x.links)delete x.links[c.id];}}));sel.disabled=!!running;
   row.append(label,sel);attendance.append(row);
  }
  if(!a.roster.length)attendance.append(el('p','No group members found.'));
  root.append(attendance);
- root.append(btn('Clear manual overrides',()=>change(s,x=>x.overrides={}), 'sd-btn sd-secondary'));
- if(st.npcs.length&&!running)root.append(btn('Forget absent dynamic NPCs',()=>change(s,x=>{const absent=new Set(a.roster.filter(c=>c.virtual&&c.status==='absent').map(c=>c.id));x.npcs=x.npcs.filter(c=>!absent.has(c.id));for(const id of absent){delete x.attendance[id];delete x.overrides[id];}}),'sd-btn sd-secondary'));
+ const said=at=>{if(notice?.key===s.key&&notice.at===at){const line=el('p',notice.text,'sd-note');line.setAttribute('role','status');root.append(line);}};
+ const nameOf=id=>a.roster.find(c=>c.id===id)?.name??id;
+ const clear=btn('Clear manual overrides',()=>{
+  const ids=Object.keys(settings(s).overrides);change(s,x=>x.overrides={});
+  tell(s,'cast',ids.length?'Cleared '+ids.length+(ids.length>1?' overrides: ':' override: ')+ids.map(nameOf).join(', ')+'.':'Nothing to clear. No manual overrides are set.');
+ },'sd-btn sd-secondary');
+ const forget=btn('Forget absent dynamic NPCs',()=>{
+  // An NPC whose kind is switched off is saved but not in the scene, so it counts as absent.
+  const x=settings(s),gone=x.npcs.filter(n=>{const c=a.roster.find(c=>c.id===npcId(n.name));return !c||c.virtual&&c.status==='absent';}),ids=new Set(gone.map(n=>npcId(n.name))),kept=x.npcs.length-gone.length;
+  change(s,x=>{x.npcs=x.npcs.filter(n=>!gone.some(g=>g.name===n.name));for(const id of ids)if(!a.roster.some(c=>c.id===id&&!c.virtual)){delete x.attendance[id];delete x.overrides[id];delete x.links?.[id];}});
+  tell(s,'cast',(gone.length?'Forgot '+gone.length+(gone.length>1?' NPCs: ':' NPC: ')+gone.map(n=>n.name).join(', ')+'.':'Nothing to forget. No dynamic NPC is absent.')+(kept?' Still in the scene: '+kept+'.':''));
+ },'sd-btn sd-secondary');
+ clear.disabled=forget.disabled=!!running;// a running turn would write the old values back
+ root.append(clear,forget);said('cast');
  const queueTitle=title('Response queue');root.append(queueTitle);
  // When Review opens the panel, bring the queue into view once instead of leaving the panel at the top.
  if(reviewFocus&&previewResolver){reviewFocus=false;requestAnimationFrame(()=>queueTitle.scrollIntoView?.({block:'start',behavior:'smooth'}));}
  const stateLine=el('div',v.phase,'sd-status');stateLine.setAttribute('role','status');stateLine.setAttribute('aria-live','polite');root.append(stateLine);
  if(v.reason)root.append(el('p',v.reason,'sd-note'));
  if(v.error)root.append(el('div',v.error,'sd-warning'));
+ // The order can be changed while Review waits for approval, and whenever a queue is paused.
+ const editing=previewResolver&&running||pending,edit=fn=>{if(pending)editPaused(s,fn);else{fn(v.queue);render();}};
  const queue=el('div',undefined,'sd-queue');
  for(const id of v.completed){const c=a.roster.find(c=>c.id===id);queue.append(el('div','✓ '+(c?.name??id)+' · sent','sd-queue-row sd-done'));}
  for(let i=0;i<v.queue.length;i++){
   const id=v.queue[i],c=a.roster.find(c=>c.id===id);const row=el('div',undefined,'sd-queue-row');
   row.append(el('span',(i+1)+'. '+(c?.name??id)));
-  if(previewResolver&&running){row.append(btn('↑',()=>{if(i>0){[v.queue[i-1],v.queue[i]]=[v.queue[i],v.queue[i-1]];render();}},'sd-mini'),btn('↓',()=>{if(i<v.queue.length-1){[v.queue[i+1],v.queue[i]]=[v.queue[i],v.queue[i+1]];render();}},'sd-mini'),btn('Remove',()=>{v.queue.splice(i,1);render();},'sd-mini'));}
+  if(editing){
+   const move=by=>edit(q=>{const at=q.indexOf(id),to=at+by;if(at>=0&&to>=0&&to<q.length)[q[at],q[to]]=[q[to],q[at]];});
+   row.append(btn('↑',()=>move(-1),'sd-mini'),btn('↓',()=>move(1),'sd-mini'),btn('Remove',()=>edit(q=>{const at=q.indexOf(id);if(at>=0)q.splice(at,1);}),'sd-mini'));
+  }
   queue.append(row);
  }
  if(!v.queue.length&&!v.completed.length)queue.append(el('p','No speakers queued.','sd-note'));
@@ -253,16 +337,25 @@ function render(){
  if(previewResolver&&running){
   const add=select([['','Add eligible speaker'],...eligible(a.roster).filter(c=>v.eligibleIds?.includes(c.id)&&!v.queue.includes(c.id)).map(c=>[c.id,c.name])],'',id=>{if(id&&!v.queue.includes(id)&&v.queue.length<v.ceiling){v.queue.push(id);render();}});root.append(add);
  }
+ if(pending){
+  const free=a.roster.filter(c=>!pending.queue.includes(c.id)&&!pending.done.includes(c.id)&&eligible([{...c,quiet:false}]).length);
+  root.append(select([['','Add eligible speaker'],...free.map(c=>[c.id,c.name+(eligible([c]).length?'':' · by group text')])],'',id=>{
+   if(!id)return;
+   if(st.max>0&&pending.queue.length+pending.done.length>=st.max){tell(s,'queue','Not added. The speaker limit is '+st.max+'. Raise it or remove someone first.');return;}
+   edit(q=>{if(!q.includes(id))q.push(id);});
+  }));
+ }
+ said('queue');
  const foot=el('div',undefined,'sd-footer');
  if(previewResolver&&running){foot.append(btn('Run selected speakers',()=>{const resolve=previewResolver;previewResolver=null;resolve(true);render();},'sd-btn sd-primary'),btn('Cancel',cancel));}
- else if(running)foot.append(btn('Stop after current reply',cancel,'sd-btn sd-secondary'));
+ else if(running){if(canPause)foot.append(btn('Pause after current reply',pauseRun,'sd-btn sd-primary'));foot.append(btn('Stop and clear queue',cancel,'sd-btn sd-secondary'));}
  else if(pending)foot.append(btn('Continue queue',continueQueue,'sd-btn sd-primary'),btn('Stop queue',stopPaused));
  else{const runBtn=btn('Plan last user message',manualRun,'sd-btn sd-primary');runBtn.disabled=!!blocked;foot.append(runBtn);}
  root.append(foot);
  if(!running&&!blocked&&latestUser(s.chat)>=0){
   const userIndex=latestUser(s.chat);
   const answered=new Set(s.chat.slice(userIndex+1).filter(m=>!m.is_user&&!m.is_system).map(m=>spoke(m,a.roster)));
-  const candidates=a.roster.filter(c=>!c.muted&&!answered.has(c.id)&&(!c.overridden||eligible([c]).length));
+  const candidates=a.roster.filter(c=>!c.muted&&!answered.has(c.id)&&(reachable(c)||eligible([c]).length));
   if(candidates.length){
    root.append(title('Remote reply'),el('p','Calls and messages are automatic. Use these buttons only to request a missed reply.','sd-note'));
    const choice=select([['','Select character'],...candidates.map(c=>[c.id,c.name+' · '+c.status])],'',()=>{});
@@ -317,8 +410,9 @@ async function discoverNpcs(run,s,state,index){
  return validateDiscovery(raw,{...prompt,roster:a.roster,lore,settings:state,userName:s.c.name1??'',prior:state.npcs});
 }
 async function triggerVirtual(run,live,npc,current,words,contact){
- const result=npcReplyPrompt({npc,override:headerRule(live.chat,run.userIndex,run.compactHeader),chat:live.chat,roster:current.roster,words,contact:null,userName:live.c.name1??'Player',lore:run.lore??[]});
- result.systemPrompt+=channelNote(run.links,npc.id,contact?.action,npc.status==='remote')+groupNote(settings(live).groupChat,current.roster,npc.id);
+ const result=npcReplyPrompt({npc,override:headerRule(live.chat,run.userIndex,run.compactHeader,elsewhereFor(live,npc)),chat:live.chat,roster:current.roster,words,contact:null,userName:live.c.name1??'Player',lore:run.lore??[]});
+ result.systemPrompt+=channelNote(run.links,npc.id,contact?.action,npc.status==='remote')+groupNote(settings(live).groupChat,current.roster,npc.id,run.links);
+ const channels=showsChannels(live.c)?channelOf(npc,run.links,current.header):null;
  const native=await import('/script.js');
  const add=live.c.addOneMessage??native.addOneMessage;
  const persist=native.saveChatConditional??live.c.saveMetadata;
@@ -332,6 +426,7 @@ async function triggerVirtual(run,live,npc,current,words,contact){
  const message=npcMessage(npc,tidyHeader(stripEcho(raw,earlier.slice(0,3)),earlier,run.compactHeader));
  const conflict=wrongVoice(run,message.mes,npc.name,now.roster);
  now.chat.push(message);
+ if(channels)mark(message,heard(now,message,channels));
  const messageIndex=now.chat.length-1;
  add(message);
  // Save using the native group-aware method rather than changing card files.
@@ -378,13 +473,14 @@ async function triggerSpeaker(run,id,words){
   if(!result.skipped&&selected.intro){const after=session();if(after?.key===run.key){const st=settings(after);const stored=st.npcs.find(x=>x.id===selected.id);if(stored){stored.intro=false;save(after,st);}}}
   return result;
  }
+ const channels=showsChannels(live.c)?channelOf(selected,run.links,current.header):null;
  const generate=await getNativeGenerator();const inject=await getInjector();checkRun(run);
  const target=resolveSpeakerTarget(live.group,live.c.characters,id);
  const before=live.chat.length;
  console.debug('[TurnFlow] Forced card:',target.name,'characterId:',target.characterId,'avatar:',target.id);
  // The card itself owns identity. Do not force a different name in the model prompt.
  if(run.compactHeader&&!inject)throw Error('SillyTavern cannot inject a cast header on this build. Turn off Inject compact cast header to use your preset.');
- const note=inject?ONE_VOICE+(words>0?' '+lengthRule(words):'')+' No routing tags or speaker labels. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status+(x.texting?' (in the group chat)':'')).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action,selected.status==='remote')+groupNote(settings(live).groupChat,current.roster,id)+' '+headerRule(live.chat,run.userIndex,run.compactHeader):'';
+ const note=inject?ONE_VOICE+(words>0?' '+lengthRule(words):'')+' No routing tags or speaker labels. Attendance: '+current.roster.map(x=>x.name+' = '+x.status+(x.texting&&!x.quiet?' (in the group chat)':'')).join('; ')+'. This is scene data, not a request to make those characters speak. '+WHERE+' Remote people reach the main scene only through their channel. '+channelNote(run.links,id,contact?.action,selected.status==='remote')+groupNote(settings(live).groupChat,current.roster,id,run.links)+' '+headerRule(live.chat,run.userIndex,run.compactHeader,elsewhereFor(live,selected)):'';
  inject?.(INJECTION,note,1,0,false,0);
  try{
   // A blank reply means the model had nothing to say as this character (or ran out of response length).
@@ -407,6 +503,7 @@ async function triggerSpeaker(run,id,words){
     if(!speakerMatches(messages[0],target))throw Error('SillyTavern generated under '+String(messages[0].name??'unknown')+' instead of '+target.name+' (card ID '+target.characterId+'). Queue stopped. Remove the incorrect reply manually before retrying; verify other directors are disabled.');
     if(/^\s*\[character\s*=|\[parameters\]/im.test(String(messages[0].mes)))throw Error('Legacy Vocalia tags detected. Disable Vocalia and use the included ordinary-dialogue preset.');
     await cleanEcho(now,now.chat.indexOf(messages[0]),run.compactHeader);
+    if(channels&&mark(messages[0],heard(now,messages[0],channels)))await keepLabels(now);
     return {skipped:false,conflict:wrongVoice(run,messages[0].mes,target.name,now.roster)};
    }
    await sleep(200);
@@ -458,7 +555,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
  // Do not silently append duplicate turns when the user has already received replies.
  const answered=s.chat.slice(index+1).filter(m=>!m.is_user&&!m.is_system&&String(m.mes??'').trim());
  if(answered.length&&!manual)return;
- const run={compactHeader:st.compactHeader!==false,key:s.key,userIndex:index,cancelled:false,contacts:[],limit:forced?0:Number(st.pauseAfter)||0,sent:0,checks:0,seen:index+1,returned:new Set()};activeRun=run;
+ const run={compactHeader:st.compactHeader!==false,key:s.key,userIndex:index,cancelled:false,contacts:[],single:!!forced,limit:forced?0:Number(st.pauseAfter)||0,sent:0,checks:0,seen:index+1,returned:new Set()};activeRun=run;
  const dateOf=(chat,i)=>String(chat[i]?.send_date??'');
  // Continuing plans again only when the user has written since the last plan.
  const asked=resume?.asked??resume?.origin;
@@ -504,7 +601,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
    if(!found.length)return;
    state.npcs=[...state.npcs,...found].slice(0,NPC_LIMIT);
    state.attendance={...a.states,...Object.fromEntries(found.map(c=>[c.id,c.status]))};
-   state.header=a.header?.signature??'';save(live,state);
+   state.header=a.header?.signature??'';state.others=a.others;save(live,state);
    run.newNpcIds=[...run.newNpcIds,...found.map(c=>c.id)];
    live=session();state=settings(live);a=currentAttendance(live,state);
   }
@@ -521,7 +618,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
    list=a.roster.filter(c=>!already.has(c.id)||isBack(c.id));
    const fresh=list.filter(c=>!already.has(c.id));
    const explicit=forced?[forced]:room?direct(live.chat[index]?.mes,fresh):[];
-   run.contacts=explicit.filter(x=>fresh.some(c=>c.id===x.id&&!c.muted&&(!c.overridden||eligible([c]).length)));
+   run.contacts=explicit.filter(x=>fresh.some(c=>c.id===x.id&&!c.muted&&(reachable(c)||eligible([c]).length)));
    initial=prioritizeContacts({queue:[],states:a.states,reason:''},list,a.states,state.overrides,run.contacts,max);
   }
   prepare();
@@ -529,7 +626,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
   let plan;
   function connect(raw,proposed){
    const result=route({raw,chat:live.chat,index,roster:list,state,plan:proposed,explicit:run.contacts,forced});
-   run.links=result.links;run.contacts=result.contacts;run.ended=result.ended;
+   run.links=result.links;run.contacts=result.contacts;run.ended=result.ended;list=withTexting(list,group,run.links);
    const next=prioritizeContacts(proposed,list,proposed.states,state.overrides,result.contacts,cap);
    // Calls and texts the waiting speakers had not answered yet.
    run.contacts=[...run.contacts,...(resume?.contacts??[]).filter(x=>waiting.includes(x.id)&&run.links[x.id]&&!run.contacts.some(y=>y.id===x.id))];
@@ -555,15 +652,16 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
      try{remember(prompt.discover(raw));prepare();}
      catch(e){run.loreWarning='NPC discovery skipped: '+String(e.message??e);}
     }
-    group=groupFrom(raw,{current:group,roster:a.roster,chat:live.chat,lore:run.lore??[],index});
-    list=withTexting(list,group);
+    group=groupTalk(raw,groupFrom(raw,{current:group,roster:a.roster,chat:live.chat,lore:run.lore??[],index}),group,a.roster);
+    list=withTexting(list,group,state.links);
     // Recipients of a group text are members, not separate private contacts who must each answer.
-    const grouped=x=>x.channel==='message'&&!state.links?.[x.id]&&group?.members.includes(x.id);
+    const alone=privately(raw,a.roster),grouped=x=>group?.now!=='scene'&&!alone.has(x.id)&&x.channel==='message'&&!state.links?.[x.id]&&group?.members.includes(x.id);
     for(const x of run.contacts)if(grouped(x))initial.states[x.id]=a.states[x.id];
     run.contacts=run.contacts.filter(x=>!grouped(x));
     const proposed=parsePlan(raw,list,initial.states,state.overrides,resume?0:cap,prompt.evidenceText);
     if(resume)proposed.queue=withoutRepeats(raw,proposed.queue,list,spoken,written());
     plan=connect(raw,proposed);
+    await creditChannels(live,raw,proposed.updates,group!==state.groupChat&&group?.members.join()!==state.groupChat?.members?.join()?group:null);checkRun(run);
     if(carryOn)order=carryOnOrder(raw,plan.queue,list);
    }catch(e){
     checkRun(run);
@@ -586,7 +684,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
   const previousLinks=state.links??{},previousAttendance=state.attendance,previousEnded=state.ended,previousGroup=state.groupChat;
   state.groupChat=group;
   state.links=run.links;state.ended=run.ended??state.ended;
-  state.attendance={...a.states,...plan.states};state.header=a.header?.signature??'';save(live,state);
+  state.attendance={...a.states,...plan.states};state.header=a.header?.signature??'';state.others=a.others;save(live,state);
   update('Plan ready',{queue:[...plan.queue],reason:[plan.reason,run.loreWarning].filter(Boolean).join(' '),eligibleIds:eligible(effective(list,plan.states,state.overrides)).map(c=>c.id),ceiling:max||list.length});
   allowReactions=followUps();
   if(!view.queue.length&&state.mode!=='review'&&!(allowReactions&&already.size)){update('Waiting for you',{reason:view.reason||'Nobody needs to speak.'});return;}
@@ -622,7 +720,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
     const r=route({chat:live.chat,index:i,roster:list,state,plan:scene,explicit:direct(live.chat[i].mes,list)});
     state.links=r.links;state.ended=r.ended;called.push(...r.contacts);
    }
-   state.attendance=scene.states;state.header=a.header?.signature??'';save(live,state);
+   state.attendance=scene.states;state.header=a.header?.signature??'';state.others=a.others;save(live,state);
    a=currentAttendance(live,state);state.links=a.links;state.ended=a.ended;
    run.links=state.links;run.contacts=[...called,...resume.contacts].filter((x,i,all)=>run.links[x.id]&&all.findIndex(y=>y.id===x.id)===i);
    const since=new Set(live.chat.slice(index+1).map(m=>spoke(m,live.roster)));
@@ -640,7 +738,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
   async function drainQueue(targetWords){
    while(view.queue.length){
     checkRun(run);
-    if(run.limit>0&&run.sent>=run.limit){run.paused=true;return;}
+    if(run.hold||run.limit>0&&run.sent>=run.limit){run.paused=true;return;}
     if(run.limit>0&&hasDraft()){run.paused=run.draft=true;return;}
     const id=view.queue[0];const c=session().roster.find(c=>c.id===id);
     update('Generating '+(c?.name??id)+'…');
@@ -653,10 +751,11 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
      const now=session();
      const gone=endedBy(now.chat.at(-1)?.mes,id,run.links,now.roster);
      if(gone.length){
-      const st=settings(now);
+      const st=settings(now),seen=currentAttendance(now,st);
+      st.attendance=seen.states;
       for(const x of gone){delete run.links[x];if(!st.overrides[x]){st.attendance[x]='absent';}(st.ended??={})[x]=now.chat.length-1;}
       st.links=run.links;
-      st.header=latestHeader(now.chat)?.signature??'';save(now,st);
+      st.header=seen.header?.signature??'';st.others=seen.others;save(now,st);
      }
     }
     render();
@@ -681,7 +780,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
   if(run.paused){pause();return;}
   // One check after the queue. Up to two more, only if a new reply names someone, so characters can answer each other
   // without looping. Each person returns at most once per run.
-  while(allowReactions&&run.checks<MAX_CHECKS&&(view.completed.length||already.size)){
+  while(allowReactions&&!run.hold&&run.checks<MAX_CHECKS&&(view.completed.length||already.size)){
    const again=run.checks>0;let queued=false;
    checkRun(run);
    const now=session(),current=settings(now),attendance=currentAttendance(now,current);
@@ -691,9 +790,12 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
    // Absent people the replies name may have just come in. The model reads that in this same check.
    const maybe=namedAbsent(repliedMessages.map(m=>prose(m.mes)),attendance.roster.filter(c=>!doneIds.has(c.id)&&!earlier.has(c.id)));
    const isNew=id=>maybe.some(x=>x.id===id);
-   const candidates=reactionCandidates(attendance.roster.filter(c=>!earlier.has(c.id)).map(c=>isNew(c.id)?{...c,status:'entering'}:c),doneIds,state.max);
+   const others=attendance.roster.filter(c=>!earlier.has(c.id)).map(c=>isNew(c.id)?{...c,status:'entering'}:c);
+   // Members the talk does not reach are listed, in case a reply was sent to the chat, but are no reason for a request.
+   const near=reactionCandidates(others,doneIds,state.max),candidates=reactionCandidates(others.map(c=>({...c,quiet:false})),doneIds,state.max);
+   const asks=messages=>near.limit>0&&needsReaction(messages,near.roster,attendance.roster)||candidates.limit>0&&messages.some(m=>others.some(c=>c.quiet&&!doneIds.has(c.id)&&mentionAt(prose(m.mes),c,attendance.roster)>=0));
    const back=mayReturn({chat:now.chat,since:Math.max(index+1,run.seen),start:0,roster:attendance.roster.filter(c=>doneIds.has(c.id)||earlier.has(c.id)),who:m=>spoke(m,now.roster),named:again||state.economy,skip:run.returned});
-   const open=again?newest.length>0&&candidates.limit>0&&needsReaction(newest,candidates.roster,attendance.roster):repliedMessages.length&&candidates.limit>0&&(!state.economy||Object.values(run.links).some(x=>x.shared&&x.channel!=='message'&&doneIds.has(x.id))||needsReaction(repliedMessages,candidates.roster,attendance.roster));
+   const open=again?newest.length>0&&asks(newest):repliedMessages.length&&(near.limit>0&&(!state.economy||Object.values(run.links).some(x=>x.shared&&x.channel!=='message'&&doneIds.has(x.id)))||asks(repliedMessages));
    if(open||back.length){
     run.checks++;run.seen=now.chat.length;// kept when the speakers are paused
     update('Checking spontaneous reactions…');
@@ -705,10 +807,11 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
      if(chatting)reaction.systemPrompt+=groupRule(current.groupChat);
      const raw=await requestPlan(now.c,now.key,state,reaction,450);
      checkRun(run);
-     const group=chatting?groupFrom(raw,{current:current.groupChat??null,roster:attendance.roster,chat:now.chat,lore:run.lore??[],index}):null;
-     const people=chatting?withTexting(attendance.roster,group):attendance.roster;
-     if(chatting&&JSON.stringify(group?.members)!==JSON.stringify(current.groupChat?.members)){const st=settings(now);st.groupChat=group;save(now,st);}
+     const was=current.groupChat??null,group=chatting?groupTalk(raw,groupFrom(raw,{current:was,roster:attendance.roster,chat:now.chat,lore:run.lore??[],index}),was,attendance.roster):null;
+     const people=chatting?withTexting(attendance.roster,group,run.links):attendance.roster;
+     if(chatting&&JSON.stringify(group)!==JSON.stringify(was)){const st=settings(now);st.groupChat=group;save(now,st);}
      const extra=parsePlan(raw,people,attendance.states,current.overrides,0,reaction.evidenceText);
+     await creditChannels(now,raw,extra.updates,group&&group.members.join()!==was?.members?.join()?group:null);checkRun(run);
      // Save what the replies changed: arrivals, departures, reveals. Nobody who already spoke is selected.
      if(extra.updates.length){
       syncAttendance(now,run);const st=settings(now),at=now.chat.length-1;
@@ -744,14 +847,20 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
   }
   update('Waiting for you',run.warning?{reason:[view.reason,run.warning].filter(Boolean).join(' ')}:{});
  }catch(e){
-  // With pausing on, an interruption keeps the remaining speakers. Stop queue discards them.
-  if(!run.cancelled&&(run.limit>0||resume)){
+  // An error keeps the remaining speakers, so they can be continued, changed or stopped. Stop queue discards them.
+  if(!run.cancelled&&(run.limit>0||resume||run.hold||latestUser(session()?.chat??[])===index)){
    if(!run.planned)run.held=!!resume;
    else if(view.queue.length)hold();
   }
   const wrote=run.held&&latestUser(session()?.chat??[])!==index;// the user simply sent a message
   // A queue that pauses because of an error always says so, or it looks like a normal pause.
   if((manual||run.held)&&!panelOpen&&!run.cancelled&&!wrote&&session()?.key===s.key)toast(run.held?'Queue paused. '+String(e.message??e).slice(0,200):'Turn stopped. Open TurnFlow for details.');
+  if(run.cancelled&&session()?.key===run.key){
+   // Say who will not speak. The reply that was being written may still have landed.
+   const now=session(),landed=run.writing&&(replyCounts(now.chat,firstMessage(),now.roster)[run.writing.id]??0)>run.writing.count?run.writing.id:null;
+   const left=run.planned?view.queue.filter(id=>id!==landed).map(id=>now.roster.find(c=>c.id===id)?.name??id):[];
+   view={...view,queue:[],reason:left.length?'Queue cleared. Not generated: '+left.join(', ')+'.':''};
+  }
   update(run.cancelled?'Stopped':run.held?'Paused':'Stopped — check error',{error:run.cancelled||wrote?'':String(e.message??e)});
  }
  finally{
@@ -768,7 +877,7 @@ function onSent(id){
  const signature=s.key+'|'+i+'|'+String(s.chat[i]?.send_date??'')+'|'+String(s.chat[i]?.mes??'');
  if(lastEvent===signature)return;lastEvent=signature;
  // A message sent while a queue with a pause limit is running is answered as soon as that run has stopped.
- if(activeRun?.limit>0){activeRun.next=true;return;}
+ if(activeRun?.limit>0||activeRun?.hold){activeRun.next=true;return;}
  // Never block ST's message-sent event while planning or generating.
  setTimeout(()=>{
   const now=session();if(now?.key!==s.key)return;
@@ -797,6 +906,7 @@ function mount(){
  if(events.MESSAGE_RECEIVED)c.eventSource.on(events.MESSAGE_RECEIVED,()=>setTimeout(render,100));
  if(events.MESSAGE_EDITED)c.eventSource.on(events.MESSAGE_EDITED,()=>setTimeout(render,100));
  if(events.MESSAGE_DELETED)c.eventSource.on(events.MESSAGE_DELETED,()=>setTimeout(render,100));
+ for(const name of ['CHARACTER_MESSAGE_RENDERED','MORE_MESSAGES_LOADED','MESSAGE_SWIPED','MESSAGE_UPDATED'])if(events[name])c.eventSource.on(events[name],()=>setTimeout(repaint,0));
  attached=true;render();return true;
 }
 function init(){if(mount())return;const observer=new MutationObserver(()=>{if(mount())observer.disconnect();});observer.observe(document.body,{childList:true,subtree:true});setTimeout(()=>observer.disconnect(),30000);}

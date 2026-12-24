@@ -15,12 +15,12 @@ export function needsReaction(messages,candidates,cast){
    /\b(anyone|anybody|everyone|all of you|you all|you guys|the rest of you)\b[^?？]{0,110}[?？]/iu.test(text);
  });
 }
-export function headerRule(chat,index,enabled){
- const sent=latestHeader(chat.slice(index+1).filter(m=>!m.is_user&&!m.is_system));
+export function headerRule(chat,index,enabled,skip=new Set()){
+ const sent=latestHeader(chat.slice(index+1).filter((m,i)=>!skip.has(index+1+i)&&!m.is_user&&!m.is_system));
  // One header per round, also when the preset writes it: later speakers skip it unless attendance changes.
  if(!enabled)return sent?.present&&sent.cast?'TurnFlow header override: someone already wrote the scene header this round. Skip it and go directly to your reply unless someone arrives, leaves, a call or text starts or ends, or the time or place clearly changes. Only then start with one updated header in the same format as the previous one.':'';
  const format='[ 🕰️ time | 🗓️ date | 👥 Present: names | 👤 Cast status: exceptions ]';
- const details=' Replace placeholders with exact names. Present lists only people physically here, including the player if present. Separate exceptions with semicolons: name remote by phone/video/text, name idle, name entering, name leaving, or none. Omit absent people. Active remote participants can speak from elsewhere. Time is the in-story clock, such as 8:15 PM, and date is the in-story day, such as Mon, Jun 8. Continue both from the latest header or story and advance them only as story time passes; if none is established, choose a plausible one. No other fields. Then write your own reply.';
+ const details=' Replace placeholders with exact names. Present lists only people physically in the main scene, including the player if present. Separate exceptions with semicolons: name remote by phone/video/text, name idle, name entering, name leaving, or none. Omit absent people. Active remote participants can speak from elsewhere. Time is the in-story clock, such as 8:15 PM, and date is the in-story day, such as Mon, Jun 8. Continue both from the latest header or story and advance them only as story time passes; if none is established, choose a plausible one. No other fields. Then write your own reply.';
  if(sent?.present&&sent.cast)return 'TurnFlow header override: skip the header and go directly to your reply unless attendance changes. Only if it changes, start with one updated line '+format+details;
  return 'Start with exactly one compact cast line '+format+details;
 }

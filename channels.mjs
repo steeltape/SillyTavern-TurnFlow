@@ -105,7 +105,7 @@ export function reconcile({chat=[],header,states,links={},ended:closed={},overri
  const said=header?readAttendance(header,roster,Object.fromEntries(roster.map(c=>[c.id,'present']))):{};
  for(const c of roster){
   const id=c.id;
-  if(overrides?.[id])continue;
+  if(overrides?.[id]&&overrides[id]!=='absent')continue;
   const link=links[id];
   if(link){
    const since=Number.isInteger(link.since)?link.since:-1;
@@ -124,15 +124,26 @@ export function reconcile({chat=[],header,states,links={},ended:closed={},overri
  }
  return {states,links,ended:closed};
 }
-const GROUP=' Group text chats use "group", never "links". When the story puts two or more cast members in one text chat, add "group":{"members":["exact-id"],"evidence":"exact quote that shows it"} with everyone in it. A member is someone the chat contains, is addressed to, was added, or who writes in it. Someone only talked about is not a member. If the text names the members, list exactly those, also when it says everyone. Only if it puts the whole cast in without naming them, use "members":[] and "everyone":true. Send "group" again only when membership changes, with an empty list when the chat is over. A chat is a shared conversation, and its members are present in it. Apply the same participation rules to them as to people in the room: they may answer the user or each other, react unaddressed or stay silent. Members who are elsewhere stay there, so give them no update or link for it, and they know only what is sent in the chat. Members who are also in the room know both and may speak in either. People outside the chat do not see it.';
-export const groupRule=group=>' Group text chat now: '+JSON.stringify(group?.members??[])+'.'+GROUP;
+const GROUP=' Group text chats use "group", never "links". When the story puts two or more cast members in one text chat, add "group":{"members":["exact-id"],"evidence":"exact quote that shows it"} with everyone in it. A member is someone the chat contains, is addressed to, was added, or who writes in it. Someone only talked about is not a member. If the text names the members, list exactly those, also when it says everyone. Only if it puts the whole cast in without naming them, use "members":[] and "everyone":true. Send "group" again only when membership changes, with an empty list when the chat is over. A chat is a shared conversation and its members are present in it. Apply the same participation rules to them as to people in the room: they may answer the user or each other, react unaddressed or stay silent. Members who are elsewhere stay there, so give them no update or link for writing in the chat. Of the main scene they know only what is sent in the chat. Members who are together also hear each other, and may speak there or in the chat. People outside the chat do not see it.';
+// Sent only once there is a group chat. A plan that opens one counts as a moment in the chat.
+const TALK=' Membership does not let anyone hear the scene, so always add "talk" for the latest moment: "scene" when it is in person or a private call or text, and not sent to the chat; "chat" when it is written or read in the chat; "both" when the story has both going on. When talk is scene, do not select members who are elsewhere. The exception is one who has a reason of their own to send a new message now: add "texts":["exact-id"]. A private text to one member is a link with "private":true. If a member arrives in person, add "inPerson":true to that update. If the story shows that a member marked present is elsewhere, report absent.';
+export const groupRule=group=>' Group text chat now: '+JSON.stringify(group?.members??[])+'.'+GROUP+(group?.members?.length?TALK:'');
 const list=names=>names.length?names.join(', '):'nobody';
-export function groupNote(group,roster,id){
+export function groupNote(group,roster,id,links={}){
  const members=roster.filter(c=>group?.members?.includes(c.id));
  if(!members.length)return '';
  const others=members.filter(c=>c.id!==id).map(c=>c.name),me=members.find(c=>c.id===id);
  if(!me)return ' '+list(others)+' are in a group text chat. You are not in it and cannot see it unless someone shows you.';
- return ' You are in a group text chat with the user and '+list(others)+'. Everyone in it sees what is sent there. '+(['present','entering','leaving','idle'].includes(me.status)?'You are also in the scene and know what happens there. Speak and act there, write in the chat, or both, whichever fits.':'You are not in the scene with the others. Write what you send to the chat. Anything else you describe is your own place, and you know only what was sent in the chat, not what happened in the scene. A scene header describes the main scene, not yours: do not list yourself as present.');
+ const here=['present','entering','leaving','idle'].includes(me.status),also=' You are also in a group text chat with the user and '+list(others)+'. ';
+ if(links?.[id])return also+'This conversation is private, not in that chat.';
+ if(here&&group.now==='scene')return also+'The conversation now is in person. Those who are not here do not hear it.';
+ if(!here&&group.now==='scene')return ' You are in a group text chat with the user and '+list(others)+'. Everyone in it sees what is sent there. You are not in the main scene and do not know what is happening there. You are where the story last placed you, with anyone it placed there. Send the chat a new message of your own.';
+ return ' You are in a group text chat with the user and '+list(others)+'. Everyone in it sees what is sent there. '+(here?'You are also in the main scene and know what happens there. Speak and act there, write in the chat, or both, whichever fits.':'You are not in the main scene. You are where the story last placed you, with anyone it placed there. Act and talk face to face there, write in the chat, or both. Of the main scene you know only what was sent in the chat.');
+}
+// Members the player texts privately, outside the group.
+export function privately(raw,roster){
+ const s=String(raw),links=JSON.parse(s.slice(s.indexOf('{'),s.lastIndexOf('}')+1)).links,resolve=aliasResolver(roster);
+ return new Set((Array.isArray(links)?links:[]).filter(e=>e?.private===true).map(e=>roster.some(c=>c.id===e.id)?e.id:resolve(e.id)));
 }
 export function withChannels(prompt,state){
  const rules=`Remote participation: active links ${JSON.stringify(describe(state.links??{}))}. In the SAME JSON add "links":[] with changes only. Each change is {"id":"cast id or newly discovered NPC name","action":"outgoing|incoming|answer|continue|share|private|end|initiate","channel":"phone|video|message","evidence":"exact quote from latestUser"}. Resolve indirect references using recent context only when unambiguous. Include the contact in speakers when an answer is due. Track incoming/outgoing calls, video, WhatsApp, photos, texts, speakerphone and hangups. The story can be in any language. An unanswered incoming call only rings; use answer only when the player accepts it. Never answer for the player. For an active conversation use continue when addressed, share for speakerphone or showing a text, private to stop sharing. End only the relevant connection. No contact from mere mentions, intentions, refusals or missed calls. Offstage characters may initiate a plausible incoming contact only when the latest user scene provides a clear story cue, such as an expected update, and the person is selected to speak; mark that with "basis":"expected". Never invent a connection just because someone is elsewhere. If a call, ring, buzz or message has no named sender, leave the sender open and add no link. Nearby people can hear a speakerphone, not private remote dialogue. A text stays private unless explicitly shown. No real communications.${groupRule(state.groupChat)}`;
@@ -144,7 +155,7 @@ export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
  const resolve=aliasResolver(roster);
  const get=id=>roster.find(c=>c.id===id);
  const known=id=>get(id)?id:resolve(id);
- const usable=c=>c&&!c.muted&&(!c.overridden||c.status==='remote');
+ const usable=c=>c&&!c.muted&&(!c.overridden||['remote','absent'].includes(c.status));
  function close(id){
   delete links[id];changes.delete(id);closed.add(id);endedAt[id]=index;
   if(!state.overrides?.[id])plan.states[id]='absent';
@@ -198,7 +209,7 @@ export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
   for(const e of events){
    const id=known(e?.id),c=get(id),quote=String(e?.evidence??'').trim();
    if(!usable(c)||quote.length<3||!text.includes(quote)||!channelNames.includes(e.channel)||refused.test(quote))continue;
-   if(c.texting&&e.channel==='message'&&!links[id])continue;// already reachable through the group chat
+   if(c.texting&&!c.quiet&&e.private!==true&&e.channel==='message'&&!links[id])continue;// already reachable through the group chat
    const last=links[id],act=e.action;
    if(act==='end'){if(last||c.status==='remote')close(id);continue;}
    if(ended(text,e.channel)&&(!gone.length||gone.includes(id)))continue;
@@ -225,7 +236,7 @@ export function route({raw='',chat,index,roster,state,plan,explicit,forced}){
  return {contacts,links,closed,ended:endedAt};
 }
 // A remote character narrates their own place. The room the others share is known only through the channel.
-const away=channel=>' You are elsewhere, not in the room with the people there. Any actions, thoughts and surroundings you describe are your own, where you are. You know only what reaches you '+(channel==='message'?'in the messages':channel==='video'?'through the video call':channel?'by voice on the call':'through your connection')+', so do not narrate the scene you are not in.';
+const away=channel=>' You are not in the main scene. You are where the story last placed you, with anyone it placed there, and can act and talk face to face there. Of the main scene you know only what reaches you '+(channel==='message'?'in the messages':channel==='video'?'through the video call':channel?'by voice on the call':'through your connection')+', so do not narrate it.';
 export function channelNote(links,id,action,remote=false){
  const link=links?.[id];
  const all=describe(links??{});
