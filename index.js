@@ -1,6 +1,6 @@
-import {direct,withChannels,route,channelNote,endedBy,reconcile} from './channels.mjs';
-import {prose,tidyHeader,combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
-import {withPaused,withoutRepeats,mayReturn,returnersIn,carryOnOrder,previousSpeaker,namedAbsent,ONE_VOICE,stripEcho,lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
+import {direct,groupNote,groupRule,withChannels,route,channelNote,endedBy,reconcile} from './channels.mjs';
+import {planLimit,prose,tidyHeader,combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
+import {withPaused,withoutRepeats,mayReturn,returnersIn,groupFrom,withTexting,carryOnOrder,previousSpeaker,namedAbsent,ONE_VOICE,stripEcho,lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
 import {NPC_LIMIT,bookNames,loreEntries,mergeRoster,discoveryPrompt,validateDiscovery,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
 import {voiceCheck} from './voice.mjs';
 const KEY='sceneDirectorV1', INJECTION='turnflow-speaker';
@@ -24,7 +24,7 @@ function session(){
  const key=String(group.id)+'|'+String(c.chatId??group.chat_id??'');
  const base={c,group,key,chat:c.chat??[]};
  const st=settings(base);
- return {...base,roster:mergeRoster(rosterFrom(group,c.characters),st.npcs,st)};
+ return {...base,roster:withTexting(mergeRoster(rosterFrom(group,c.characters),st.npcs,st),st.groupChat)};
 }
 function settings(s){
  const old=s.c.chatMetadata?.[KEY]??fallback.get(s.key)??{};
@@ -43,6 +43,11 @@ function currentAttendance(s,st){
  const header=latestHeader(s.chat);
  const changed=header?.signature!==st.header;
  const states=changed&&header?readAttendance(header,s.roster,st.attendance):readAttendance(null,s.roster,st.attendance);
+ // Someone texting in the group chat stays where they were, whatever a status line written in the chat says.
+ if(changed&&header)for(const m of s.roster){
+  const before=st.attendance[m.id]??'present',own=answeredId(s.chat[header.index],s.roster)===m.id;
+  if(m.texting&&!st.links?.[m.id]&&(states[m.id]==='remote'||own&&before==='absent'))states[m.id]=before;
+ }
  // Attendance tracking is independent of the optional header injection: preset headers count too.
  const r=reconcile({chat:s.chat,header,states,links:st.links,ended:st.ended,overrides:st.overrides,roster:s.roster});
  return {header,states:r.states,links:r.links,ended:r.ended,roster:effective(s.roster,r.states,st.overrides),changed};
@@ -152,7 +157,7 @@ function render(){
  if(pending)bar.append(btn('Continue queue',continueQueue,'sd-mini sd-go'),btn('Stop queue',stopPaused,'sd-mini'));
  else bar.append(btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
  root.replaceChildren();
- const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.8.9','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
+ const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.9.1','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
  const sub=el('div',undefined,'sd-top');const toggle=el('input');toggle.type='checkbox';toggle.checked=st.enabled;toggle.disabled=!!running;
  toggle.addEventListener('change',()=>change(s,x=>x.enabled=toggle.checked));sub.append(field('Enable for this chat',toggle),el('span',st.enabled?'Enabled':'Paused','sd-pill '+(st.enabled?'sd-on':'')));root.append(sub);
  if(blocked){const warn=el('div',blocked+' Disable other directors and native Auto-mode before testing.','sd-warning');root.append(warn);}
@@ -209,12 +214,18 @@ function render(){
    root.append(row);
   }
  }
+ if(st.groupChat?.members?.length){
+  const row=el('div',undefined,'sd-field');
+  row.append(el('span',a.roster.filter(c=>c.texting).map(c=>c.name).join(', ')));
+  if(!running)row.append(btn('End',()=>change(s,x=>{x.groupChat=null;}),'sd-mini'));
+  root.append(title('Group text chat'),row);
+ }
  root.append(title('Scene attendance'));
  const source=el('div',a.header?'Synced from latest Present / Cast status header':'No scene header yet. Unmuted members start present; set attendance below.','sd-note');root.append(source);
  const attendance=el('div',undefined,'sd-cast');
  for(const c of a.roster){
   const row=el('div',undefined,'sd-cast-row');const label=el('div',undefined,'sd-name');
-  label.append(el('strong',c.name),el('small',c.muted?'Muted in group':(c.virtual?(c.source==='lore'?'Lorebook · ':'Minor NPC · '):'Card · ')+(c.overridden?'Manual override':c.status+' · automatic')));
+  label.append(el('strong',c.name),el('small',c.muted?'Muted in group':(c.virtual?(c.source==='lore'?'Lorebook · ':'Minor NPC · '):'Card · ')+(c.overridden?'Manual override':c.status+' · automatic')+(c.texting?' · in group text':'')));
   const options=[['auto','Auto · '+a.states[c.id]],...STATES.map(t=>[t,t[0].toUpperCase()+t.slice(1)])];
   const sel=select(options,c.overridden?c.status:'auto',val=>change(s,x=>{if(val==='auto')delete x.overrides[c.id];else {x.overrides[c.id]=val;if(val!=='remote'&&x.links)delete x.links[c.id];}}));sel.disabled=!!running;
   row.append(label,sel);attendance.append(row);
@@ -301,13 +312,13 @@ async function discoverNpcs(run,s,state,index){
  if(state.economy||state.npcs.length>=NPC_LIMIT)return [];
  const a=currentAttendance(s,state);
  const prompt=discoveryPrompt({chat:s.chat,roster:a.roster,lore,settings:state,userName:s.c.name1??'',userIndex:index});
- const raw=await s.c.generateRaw({systemPrompt:prompt.systemPrompt,prompt:prompt.prompt,responseLength:700,trimNames:false});
+ const raw=await s.c.generateRaw({systemPrompt:prompt.systemPrompt,prompt:prompt.prompt,responseLength:planLimit(s.c,700),trimNames:false});
  checkRun(run);
  return validateDiscovery(raw,{...prompt,roster:a.roster,lore,settings:state,userName:s.c.name1??'',prior:state.npcs});
 }
 async function triggerVirtual(run,live,npc,current,words,contact){
  const result=npcReplyPrompt({npc,override:headerRule(live.chat,run.userIndex,run.compactHeader),chat:live.chat,roster:current.roster,words,contact:null,userName:live.c.name1??'Player',lore:run.lore??[]});
- result.systemPrompt+=channelNote(run.links,npc.id,contact?.action,npc.status==='remote');
+ result.systemPrompt+=channelNote(run.links,npc.id,contact?.action,npc.status==='remote')+groupNote(settings(live).groupChat,current.roster,npc.id);
  const native=await import('/script.js');
  const add=live.c.addOneMessage??native.addOneMessage;
  const persist=native.saveChatConditional??live.c.saveMetadata;
@@ -373,7 +384,7 @@ async function triggerSpeaker(run,id,words){
  console.debug('[TurnFlow] Forced card:',target.name,'characterId:',target.characterId,'avatar:',target.id);
  // The card itself owns identity. Do not force a different name in the model prompt.
  if(run.compactHeader&&!inject)throw Error('SillyTavern cannot inject a cast header on this build. Turn off Inject compact cast header to use your preset.');
- const note=inject?ONE_VOICE+(words>0?' '+lengthRule(words):'')+' No routing tags or speaker labels. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action,selected.status==='remote')+' '+headerRule(live.chat,run.userIndex,run.compactHeader):'';
+ const note=inject?ONE_VOICE+(words>0?' '+lengthRule(words):'')+' No routing tags or speaker labels. Current attendance: '+current.roster.map(x=>x.name+' = '+x.status+(x.texting?' (in the group chat)':'')).join('; ')+'. This attendance is scene data, not a request to make those characters speak. If remote, participate only via the active remote channel. '+channelNote(run.links,id,contact?.action,selected.status==='remote')+groupNote(settings(live).groupChat,current.roster,id)+' '+headerRule(live.chat,run.userIndex,run.compactHeader):'';
  inject?.(INJECTION,note,1,0,false,0);
  try{
   // A blank reply means the model had nothing to say as this character (or ran out of response length).
@@ -505,7 +516,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
     checkRun(run);remember(found);
    }catch(e){checkRun(run);run.loreWarning='NPC discovery unavailable: '+String(e.message??e);}
   }
-  let list,initial;
+  let list,initial,group=state.groupChat??null;
   function prepare(){
    list=a.roster.filter(c=>!already.has(c.id)||isBack(c.id));
    const fresh=list.filter(c=>!already.has(c.id));
@@ -544,6 +555,12 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
      try{remember(prompt.discover(raw));prepare();}
      catch(e){run.loreWarning='NPC discovery skipped: '+String(e.message??e);}
     }
+    group=groupFrom(raw,{current:group,roster:a.roster,chat:live.chat,lore:run.lore??[],index});
+    list=withTexting(list,group);
+    // Recipients of a group text are members, not separate private contacts who must each answer.
+    const grouped=x=>x.channel==='message'&&!state.links?.[x.id]&&group?.members.includes(x.id);
+    for(const x of run.contacts)if(grouped(x))initial.states[x.id]=a.states[x.id];
+    run.contacts=run.contacts.filter(x=>!grouped(x));
     const proposed=parsePlan(raw,list,initial.states,state.overrides,resume?0:cap,prompt.evidenceText);
     if(resume)proposed.queue=withoutRepeats(raw,proposed.queue,list,spoken,written());
     plan=connect(raw,proposed);
@@ -566,7 +583,8 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
    if(next)plan.queue=[next];
    for(const id of plan.queue)if(already.has(id))run.returned.add(id);
   }
-  const previousLinks=state.links??{},previousAttendance=state.attendance,previousEnded=state.ended;
+  const previousLinks=state.links??{},previousAttendance=state.attendance,previousEnded=state.ended,previousGroup=state.groupChat;
+  state.groupChat=group;
   state.links=run.links;state.ended=run.ended??state.ended;
   state.attendance={...a.states,...plan.states};state.header=a.header?.signature??'';save(live,state);
   update('Plan ready',{queue:[...plan.queue],reason:[plan.reason,run.loreWarning].filter(Boolean).join(' '),eligibleIds:eligible(effective(list,plan.states,state.overrides)).map(c=>c.id),ceiling:max||list.length});
@@ -576,7 +594,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
    panelOpen=true;reviewFocus=true;update('Review the speaker queue');
    const proceed=await new Promise(resolve=>{previewResolver=resolve;render();});
    if(!proceed){
-    state.links=previousLinks;state.attendance=previousAttendance;state.ended=previousEnded;save(live,state);
+    state.links=previousLinks;state.attendance=previousAttendance;state.ended=previousEnded;state.groupChat=previousGroup;save(live,state);
     throw Error('Cancelled.');
    }
   }
@@ -682,9 +700,15 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
     try{
      const reaction=makeReactionPrompt({maybe:maybe.map(x=>({...attendance.roster.find(c=>c.id===x.id),excerpt:x.excerpt})),roster:candidates.roster.filter(c=>!isNew(c.id)),allRoster:attendance.roster,chat:state.economy?compactChat(now.chat):now.chat,lastUserIndex:index,max:candidates.limit,participation:state.participation,lore:run.lore??[],back});
      reaction.systemPrompt+=channelNote(run.links,null);
+     // Who is in the group chat can change in a reply too. The same check reads it.
+     const chatting=!!current.groupChat||maybe.length>0;
+     if(chatting)reaction.systemPrompt+=groupRule(current.groupChat);
      const raw=await requestPlan(now.c,now.key,state,reaction,450);
      checkRun(run);
-     const extra=parsePlan(raw,attendance.roster,attendance.states,current.overrides,0,reaction.evidenceText);
+     const group=chatting?groupFrom(raw,{current:current.groupChat??null,roster:attendance.roster,chat:now.chat,lore:run.lore??[],index}):null;
+     const people=chatting?withTexting(attendance.roster,group):attendance.roster;
+     if(chatting&&JSON.stringify(group?.members)!==JSON.stringify(current.groupChat?.members)){const st=settings(now);st.groupChat=group;save(now,st);}
+     const extra=parsePlan(raw,people,attendance.states,current.overrides,0,reaction.evidenceText);
      // Save what the replies changed: arrivals, departures, reveals. Nobody who already spoke is selected.
      if(extra.updates.length){
       syncAttendance(now,run);const st=settings(now),at=now.chat.length-1;
@@ -695,9 +719,10 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
       }
       run.links=st.links;save(now,st);
      }
-     const eligibleIds=new Set(candidates.roster.map(c=>c.id));
+     const joined=reactionCandidates(people.filter(c=>c.texting&&!earlier.has(c.id)),doneIds,state.max);
+     const eligibleIds=new Set([...candidates.roster,...joined.roster].map(c=>c.id));
      const returners=back.length?returnersIn(raw,back,attendance.roster):new Set();
-     let left=candidates.limit;
+     let left=Math.max(candidates.limit,joined.limit);
      const queue=extra.queue.filter(id=>returners.has(id)||eligibleIds.has(id)&&!doneIds.has(id)&&left-->0);
      for(const id of queue)if(returners.has(id))run.returned.add(id);
      if(queue.length){

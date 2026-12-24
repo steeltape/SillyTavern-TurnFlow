@@ -64,9 +64,16 @@ export function profiles(c){
 }
 export function profileKey(key){return 'chat:'+key;}
 export function plannerId(c,key){return c.extensionSettings?.turnFlowPlanners?.[profileKey(key)]||'';}
+// Thinking models spend this allowance on thinking before they write the answer, so a tight limit returns nothing.
+// It is a ceiling, not a target. Small contexts keep a smaller one, so the prompt still fits.
+export function planLimit(c,least){
+ const size=Number(c.mainApi==='openai'?c.chatCompletionSettings?.openai_max_context:c.maxContext)||8000;
+ return Math.max(least,Math.min(4000,Math.floor(size/4)));
+}
 async function sendPlan(c,key,state,request,length){
  const id=state.economy&&plannerId(c,key);
  const {systemPrompt,prompt}=request;
+ length=planLimit(c,length);
  if(!id)return unwrap(await c.generateRaw({systemPrompt,prompt,responseLength:length,trimNames:false}));
  if(!profiles(c).some(p=>p.id===id))throw Error('Planning profile unavailable. Select a different profile in TurnFlow.');
  const service=c.ConnectionManagerRequestService??(await import('/scripts/extensions/shared.js')).ConnectionManagerRequestService;
@@ -117,7 +124,10 @@ export async function requestPlan(c,key,state,request,length){
   if(data?.error)throw data;
   if(!Array.isArray(data?.speakers))throw Error('Received JSON without a speakers array. Check model instructions.');
   return text;
- }catch(e){throw Error('Planner ['+name+'] · '+diagnostic(e,start));}
+ }catch(e){
+  const empty=/^No (?:message generated|generated text)/.test(String(e?.message??''));
+  throw Error('Planner ['+name+'] · '+(empty?'The model sent back an empty answer. A thinking model may have used all '+planLimit(c,length)+' tokens before answering, or the provider returned nothing. Try again, lower the reasoning effort, or choose a non-thinking Planning profile in Economy Mode.':diagnostic(e,start)));
+ }
 }
 export async function testPlanner(c,key,state){
  const sample={systemPrompt:'Return only the requested JSON object. No commentary.',prompt:'Return exactly {"speakers":["demo"],"updates":[]}'};

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.9.1 (December 24, 2026)
+
+### Changed
+- **Group chat members count as present in their chat.** The planner now sees them that way and applies the same participation rules as to people in the room. Their attendance in the scene is still separate.
+- Someone added to the chat during a reply can join in the same round, through the existing follow-up check.
+- A character who is both in the room and in the chat is told they know both and can speak in either.
+
+## 1.9.0 (December 24, 2026)
+
+### Added
+- **Group text chats.** When the story puts several characters in one text chat, all of them can reply by text, also when they are absent from the scene. Their location and attendance do not change. Nobody has to answer, and they can answer each other. Someone who is only talked about is not added. The panel shows who is in the chat, with an **End** button.
+
+### Fixed
+- **"No message generated" from the planner.** SillyTavern reports this when the model's answer is empty. The planner allowed 700 tokens, thinking included, so a thinking model could run out before answering. The ceiling is now up to 4000 tokens, or a quarter of the context if that is smaller. The message now explains what happened.
+- Texting several people at once no longer makes every one of them reply.
+
 ## 1.8.9 (December 24, 2026)
 
 ### Changed
