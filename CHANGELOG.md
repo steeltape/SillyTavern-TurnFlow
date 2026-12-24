@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.8.9 (December 24, 2026)
+
+### Changed
+- **Run last turn** now chooses in this order: the person the latest reply is directed at, anyone with an open question or matter to respond to, then anyone directly involved in the conversation. Being mentioned is never a reason by itself. The planner names the recipient and anyone still waiting in the same request, and TurnFlow puts them first.
+- If the planner names nobody, the previous participant in the conversation goes on, if they are still available. Names in the text no longer decide this.
+
+### Fixed
+- With **Pause after** on, a character could reply twice when you sent a message just as their reply finished. This started in 1.8.6.
+- Carrying on now requires an actual press of **Run last turn**. A message sent while a reply is being written can never trigger it.
+
+## 1.8.8 (December 24, 2026)
+
+### Changed
+- **Run last turn lets the characters carry on.** After everyone has answered, it goes by the latest reply instead of your last message, and characters answer each other. Press it again to keep the conversation going without writing anything. Someone other than the last speaker always replies, as long as anyone else in the scene is available.
+- Automatic follow-ups may still end with nobody speaking.
+
+## 1.8.7 (December 24, 2026)
+
+### Fixed
+- **Characters were still not coming back to answer each other.** The planner chose them, but TurnFlow discarded the choice because its answer format left out the quote it asked for. The format now includes it, and small differences in punctuation no longer matter.
+- A remark that waits for an answer, such as "I wanted to ask you something", now counts like a question.
+- **Run last turn** no longer needs an exact quote, since you asked for that turn yourself. If nobody has something to add, it says so.
+
+## 1.8.6 (December 24, 2026)
+
+### Fixed
+- **A card replying entirely as another character went unnoticed.** The check gave up as soon as one line had no "Lisa said". It now follows who each paragraph is about, and ignores the card's own character being looked at or spoken to. Such a reply pauses the queue, does not count as that character's turn, and they are asked again on **Continue queue** unless you swipe it to a good one.
+- The per-reply note again says plainly not to write dialogue or decisions for others. It names the character and still allows free narration.
+- **Characters could not answer each other.** Anyone who had spoken was barred until your next message. They can now return when a later reply asks or tells them something new, which the planner must back with a quote from that reply.
+- **Run last turn** also picks up a question between characters that is still open.
+
+### Limits
+- Each character returns at most once per run, with at most three follow-up checks per message. Later checks only run when a new reply names someone. **Pause after**, mute and the speaker limit still apply.
+
 ## 1.8.5 (December 23, 2026)
 
 ### Fixed
