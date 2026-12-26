@@ -34,3 +34,23 @@
 #chat .mes[data-turnflow-label] .mes_text{border:1px solid var(--SmartThemeBorderColor,#565b66);border-left:3px solid var(--SmartThemeQuoteColor,#83bcf3);border-radius:8px;padding:6px 10px 8px;margin:4px 0;box-sizing:border-box;max-width:100%;overflow-wrap:anywhere}
 #chat .mes[data-turnflow-label] .mes_text::before{content:var(--turnflow-label);display:block;font-size:.78em;line-height:1.4;opacity:.8;margin-bottom:4px}
 #chat .mes[data-turnflow-channel=group] .mes_text,#chat .mes[data-turnflow-channel=text] .mes_text{border-left-style:dashed}
+
+/* Token usage: name above, numbers below, so long lines wrap on phones. */
+.sd-usage{display:grid;gap:1px;padding:5px 0;border-bottom:1px solid var(--SmartThemeBorderColor,#555);font-size:.86em;overflow-wrap:anywhere}.sd-usage span{opacity:.85;line-height:1.35}
+
+/* Queue review belongs to the composer, not the settings popover. */
+.sd-bar.sd-review,.sd-bar.sd-has-queue{flex-wrap:wrap;row-gap:5px}
+.sd-bar.sd-review .sd-bar-status,.sd-bar.sd-has-queue .sd-bar-status{flex:1 1 72px}
+.sd-inspect[aria-expanded=true]{background:var(--SmartThemeBorderColor,#3d4654)}
+.sd-queue-tray{flex:0 0 100%;min-width:0;box-sizing:border-box;max-height:min(240px,34vh);max-height:min(240px,34dvh);overflow:auto;overscroll-behavior:contain;padding:7px 2px 3px;border-top:1px solid var(--SmartThemeBorderColor,#565b66)}
+.sd-queue-tray .sd-queue-row{font-size:.86em;gap:5px;padding:5px 6px}
+.sd-queue-tray .sd-select{width:100%;max-width:100%;margin-top:6px;min-height:32px}
+.sd-queue-tray .sd-note{margin:4px 0}
+@media(max-width:650px){
+ .sd-bar.sd-review .sd-bar-status,.sd-bar.sd-has-queue .sd-bar-status{flex:1 1 calc(100% - 90px)}
+ .sd-bar.sd-review .sd-mini,.sd-bar.sd-has-queue .sd-mini{flex:1 1 auto;min-height:36px}
+ .sd-queue-tray .sd-mini{flex:0 0 auto;min-width:32px;min-height:34px}
+}
+@media(pointer:coarse){
+ .sd-bar.sd-review .sd-mini,.sd-bar.sd-has-queue .sd-mini{min-height:38px}
+}

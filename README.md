@@ -54,7 +54,7 @@ While paused, you can do any of the following.
 - **Continue queue** to hear the next replies without writing anything or requesting a new speaker plan.
 - **Stop queue** to discard the remaining lineup. A generation already in progress may still finish.
 
-In **Review before replies**, use the arrows to reorder speakers, remove someone or choose **Add eligible speaker**. Press **Run selected speakers** when you’re ready. **Run last turn** reconsiders your latest message and skips people who already answered it.
+In **Review before replies**, the chat bar waits for you. Press **Run queue** to approve immediately or **Cancel** to discard it. Open **Queue (n)** to inspect the lineup, reorder speakers, remove someone or add an eligible speaker. The compact queue also works during pauses; the full settings panel only opens when you choose TurnFlow. **Run last turn** reconsiders your latest message and skips people who already answered it.
 
 ## Choose how often people join in
 
@@ -68,7 +68,9 @@ In **Automatic** mode with **Natural** or **Lively**, **Check for follow-up reac
 
 Group membership and scene attendance are separate. A character can stay in the group while they’re away, asleep or on the phone. Without a header or manual settings, TurnFlow initially treats unmuted group members as present.
 
-By default, TurnFlow asks for a compact header like this one.
+By default, TurnFlow asks for one compact header at the start of a round; unchanged attendance is not repeated on subsequent replies. Actual scene changes can still receive a new header. In Chat Completion, compact mode aligns recognised conflicting seven-field formatting instructions in the outgoing request only; your saved preset is not edited. Custom wording or other backends may still produce redundant headers, which TurnFlow cleans up after generation.
+
+The compact header looks like this.
 
 ```text
 [ 🕰️ 8:15 PM | 🗓️ Fri, Oct 25 | 👥 Present: Danielle, Lisa, Claire | 👤 Cast status: Claire idle, Mira remote by text ]
@@ -92,7 +94,7 @@ These NPCs get named messages without creating permanent character cards. They u
 
 ## Control reply length
 
-Start with **Adaptive** and leave **Share 260 words per round** off. TurnFlow adds no length guidance in this combination. A character can answer in a few words or narrate a longer moment with actions, thoughts and dialogue. Other characters get their own turns.
+Start with **Adaptive** and leave **Share 260 words per round** off. TurnFlow adds no length guidance in this combination. A character can answer in a few words, narrate a longer moment, or contribute only a silent reaction or private reflection when the scene warrants it. Private thoughts follow the preset’s narrative format. Other characters get their own turns.
 
 A fixed setting such as **300 words** suggests an upper target. The model can write less or exceed it. Enabling the shared budget divides a suggested 260 words across the round, even on Adaptive. With four equal shares, that’s about 65 words per character.
 
@@ -106,7 +108,7 @@ Your configured model provider can receive recent messages, card details and rel
 
 | What you see | What to check |
 | --- | --- |
-| Nobody replies to a direct question | Check **Enable for this chat**, the queue, group mute and attendance. In Review mode, press **Run selected speakers**. |
+| Nobody replies to a direct question | Check **Enable for this chat**, the queue, group mute and attendance. In Review mode, press **Run queue**. |
 | Two systems generate replies | Confirm **Manual** reply order and turn off native **Auto-mode** and competing speaker tools. |
 | A character keeps responding after leaving | Set them to **Absent** or end their remote connection. Return them to **Auto** when tracking should resume. |
 | Replies keep getting shorter | Check the shared budget and your preset’s length instructions. If replies cut off mid-sentence, check the response token limit. |

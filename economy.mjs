@@ -21,8 +21,9 @@ export function headerRule(chat,index,enabled,skip=new Set()){
  if(!enabled)return sent?.present&&sent.cast?'TurnFlow header override: someone already wrote the scene header this round. Skip it and go directly to your reply unless someone arrives, leaves, a call or text starts or ends, or the time or place clearly changes. Only then start with one updated header in the same format as the previous one.':'';
  const format='[ 🕰️ time | 🗓️ date | 👥 Present: names | 👤 Cast status: exceptions ]';
  const details=' Replace placeholders with exact names. Present lists only people physically in the main scene, including the player if present. Separate exceptions with semicolons: name remote by phone/video/text, name idle, name entering, name leaving, or none. Omit absent people. Active remote participants can speak from elsewhere. Time is the in-story clock, such as 8:15 PM, and date is the in-story day, such as Mon, Jun 8. Continue both from the latest header or story and advance them only as story time passes; if none is established, choose a plausible one. No other fields. Then write your own reply.';
- if(sent?.present&&sent.cast)return 'TurnFlow header override: skip the header and go directly to your reply unless attendance changes. Only if it changes, start with one updated line '+format+details;
- return 'Start with exactly one compact cast line '+format+details;
+ const owner=' TurnFlow controls displayed header format when compact cast header is enabled. Ignore any preset demand for a full or seven-field header; retain its story continuity, not its extra output fields.';
+ if(sent?.present&&sent.cast)return 'TurnFlow header override: skip the header and go directly to your reply unless attendance changes or the story explicitly changes date, time substantially, or location. Only if it changes, start with one updated line '+format+details+' Reordering or regrouping names/statuses and a minute or two passing are not changes.'+owner;
+ return 'TurnFlow header policy: Start with exactly one compact cast line '+format+details+owner;
 }
 
 export function combinedPlan(opts,state,userName){
@@ -31,15 +32,16 @@ export function combinedPlan(opts,state,userName){
  const discover=(state.loreNPCs||state.minorNPCs)&&state.npcs.length<NPC_LIMIT;
  const slots=discover?Math.min(4,NPC_LIMIT-state.npcs.length):0;
  const start=Math.max(0,Math.min(chat.length-8,opts.lastUserIndex));
- const base=makePrompt({...opts,chat:compactChat(chat.slice(start)),lastUserIndex:opts.lastUserIndex-start,
-  header:null,lore:[],max:max||opts.roster.length+slots});
+ // Standard reads more of each new reply, because it used to look for NPCs in a longer excerpt.
+ const base=makePrompt({...opts,reach:state.economy?650:1400,chat:compactChat(chat.slice(start)),lastUserIndex:opts.lastUserIndex-start,
+  header:null,past:opts.header?[...chat,{mes:[opts.header.present,opts.header.cast].join('\n')}]:chat,lore:[],max:max||opts.roster.length+slots});
  const data=base.data;
  const last=opts.lastUserIndex;
  const latest=String(chat[last].mes);
  data.latestHeader=opts.header?{present:opts.header.present,cast:opts.header.cast}:null;
  data.transitionEvidence=compactChat(chat.slice(Math.max(opts.header?.index+1||0,chat.length-8))).map(m=>String(m.mes).slice(-650)).concat(latest).join('\n');
  data.userName=userName;
- data.lore=lore.map(({ref,title,keys,content})=>({ref,title,keys,content:content.slice(0,cached.has(ref)?180:850)}));
+ data.lore=discover?lore.map(({ref,title,keys,content})=>({ref,title,keys,content:content.slice(0,cached.has(ref)?180:850)})):lore.slice(0,6).map(({title,content})=>({title,content:String(content??'').slice(0,500)}));
  // The planner receives each recent message once, with transition evidence marked in place.
  const evidenceText=[data.transitionEvidence,...newStory(chat,last)].join('\n');
  delete data.transitionEvidence;
@@ -145,9 +147,29 @@ const CLOCK=/(\d{1,2}):(\d{2})\s*([ap]\.?m\.?)?/i,SAME_MOMENT=5;
 const CAST=/\b(?:Present|Cast\s+status|Remote)\s*:/iu;
 const compactField=x=>/🕰|🗓/u.test(x)||CAST.test(x)||/^\d{1,2}:\d{2}/.test(x);
 const split=h=>h.trim().replace(/^\**\s*\[|\]\**$/g,'').split(/[|\n]/).map(x=>x.trim()).filter(Boolean);
+// Canonicalise grouped status exceptions without treating different channels or unknown
+// annotations as equal. A cosmetic regrouping is not a story event.
+function castKey(value){
+ const text=norm(value??'').trim();
+ if(/^(?:none|all present|n\/a|-)?$/.test(text))return '';
+ const out=[];
+ const status=/^(.+?)\s+(remote by (?:phone|video|text|radio|intercom|message|whatsapp)|remote|idle|asleep|sleeping|absent|departed|present|entering|leaving)\s*$/i;
+ for(const clause of text.split(/[;\n]/)){
+  let pending='';
+  for(const fragment of clause.split(',')){
+   pending+=(pending?', ':'')+fragment.trim();
+   const m=status.exec(pending);
+   if(!m)continue;
+   for(const name of m[1].split(/,|&|\band\b/i).map(x=>x.trim()).filter(Boolean))out.push(name+'='+m[2]);
+   pending='';
+  }
+  if(pending.trim())out.push('?'+pending.trim());
+ }
+ return [...new Set(out)].sort().join(';');
+}
 function attendanceKey(h){
  const names=String(h?.present??'').split(/[,;&]|\band\b/i).map(x=>norm(x).split(/\s+/)[0]).filter(Boolean);
- const cast=norm(h?.cast??'').replace(/^(?:none|all present|n\/a|-)$/,'');
+ const cast=castKey(h?.cast);
  return [...new Set(names)].sort().join(',')+'|'+cast;
 }
 function details(fields){

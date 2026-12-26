@@ -1,4 +1,4 @@
-import {aliasResolver,named,mentionAt,contactTargets,readAttendance} from './core.mjs';
+import {aliasResolver,named,mentionAt,contactTargets,readAttendance,latestHeader} from './core.mjs';
 
 const endVoice=/\b(?:hang(?:s|ing)? up|hung up|end(?:s|ed|ing)? (?:the |my |our |this |that |her |his |their )?(?:phone |video )?calls?|disconnect(?:s|ed)? (?:the )?(?:phone |video )?call|(?:call|line) (?:ends|ended|drops|dropped|disconnects|disconnected|goes dead|went dead|cuts out|cut out)|decline[ds]? (?:the )?call|no answer|goes to voicemail)\b/i;
 const endText=/\b(?:close[ds]? (?:the |my )?(?:chat|thread|conversation|whatsapp)|stop(?:ped)? (?:texting|messaging)|end(?:ed)? (?:the )?(?:chat|conversation))\b/i;
@@ -109,7 +109,14 @@ export function reconcile({chat=[],header,states,links={},ended:closed={},overri
   const link=links[id];
   if(link){
    const since=Number.isInteger(link.since)?link.since:-1;
-   if(header&&header.index>since&&(said[id]==='absent'||tracked&&states[id]!=='remote'&&(at.is_user||userBetween(since,header.index)))){
+   // A private text must not keep a character remote when a new main-scene header explicitly
+   // places them here. Protect a genuinely new text sent to someone already in the room.
+   const here=['present','entering','leaving','idle'].includes(states[id]);
+   const previous=header&&link.channel==='message'?latestHeader(chat.slice(0,Math.max(0,since))):null;
+   const physicallyListed=header&&named(header.present??'',roster).includes(id)&&here;
+   const newlyHere=link.channel==='message'&&physicallyListed&&
+    (!previous||!named(previous.present??'',roster).includes(id)||readAttendance(previous,roster)[id]==='remote');
+   if(header&&header.index>since&&(said[id]==='absent'||newlyHere||tracked&&states[id]!=='remote'&&(at.is_user||userBetween(since,header.index)))){
     delete links[id];closed[id]=header.index;if(said[id]==='absent')states[id]='absent';continue;
    }
    if(!c.muted)states[id]='remote';

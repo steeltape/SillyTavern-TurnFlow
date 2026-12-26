@@ -1,15 +1,19 @@
+import {alignHeaderMessages} from './header-prompt.mjs';
 import {direct,groupNote,groupRule,privately,withChannels,route,channelNote,endedBy,reconcile} from './channels.mjs';
 import {planLimit,prose,tidyHeader,combinedPlan,headerRule,needsReaction,compactChat,plannerId,profiles,profileKey,requestPlan,testPlanner} from './economy.mjs';
-import {placed,reachable,named,mentionAt,groupTalk,withPaused,withoutRepeats,mayReturn,returnersIn,groupFrom,withTexting,carryOnOrder,previousSpeaker,namedAbsent,ONE_VOICE,WHERE,sceneHeader,stripEcho,lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,makePrompt,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
-import {NPC_LIMIT,npcId,bookNames,loreEntries,mergeRoster,discoveryPrompt,validateDiscovery,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
+import {placed,reachable,named,mentionAt,groupTalk,withPaused,withoutRepeats,mayReturn,returnersIn,groupFrom,withTexting,carryOnOrder,previousSpeaker,namedAbsent,ONE_VOICE,WHERE,sceneHeader,stripEcho,lengthRule,replyTarget,STATES,DEFAULTS,norm,rosterFrom,latestHeader,readAttendance,effective,eligible,parsePlan,resolveSpeakerTarget,speakerMatches,prioritizeContacts,reactionCandidates,makeReactionPrompt} from './core.mjs';
+import {NPC_LIMIT,npcId,bookNames,loreEntries,mergeRoster,npcReplyPrompt,npcMessage,answeredId} from './npc.mjs';
 import {voiceCheck} from './voice.mjs';
+import {NOTE,newMeter,startRound,watch,usageLines} from './usage.mjs';
 import {channelOf,labelOf,mark,paint} from './display.mjs';
 const KEY='sceneDirectorV1', INJECTION='turnflow-speaker';
 const ctx=()=>globalThis.SillyTavern?.getContext?.();
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const clone=x=>JSON.parse(JSON.stringify(x));
-let root,bar,activeRun=null,view={phase:'Ready',queue:[],completed:[],reason:'',error:'',chatKey:''},lastEvent='',panelOpen=false,reviewFocus=false,attached=false,previewResolver=null;
+let root,bar,activeRun=null,view={phase:'Ready',queue:[],completed:[],reason:'',error:'',chatKey:''},lastEvent='',panelOpen=false,queueOpen=false,attached=false,previewResolver=null;
 const fallback=new Map();
+const meters=new Map();// token usage since the page was loaded, one per chat
+const meterOf=key=>{if(!meters.has(key))meters.set(key,newMeter());return meters.get(key);};
 let probe={};
 async function checkPlanner(s,st,id){
  if(probe.busy||activeRun||busyNative()||session()?.key!==s.key)return;
@@ -122,6 +126,9 @@ function heard(now,message,expected){
  const a=currentAttendance(now,settings(now)),me=a.roster.find(c=>c.id===answeredId(message,a.roster));if(!me)return expected;
  const place=placed(a.others).has(now.chat.indexOf(message));
  const found=channelOf(place&&me.status!=='absent'?{...me,status:'remote'}:me,a.links,own,{user:now.c.name1,roster:a.roster,place});
+ // A newer main-scene header can clear a stale private-text connection. Do not keep its
+ // pre-generation label when the finished reply establishes physical presence and no active channel.
+ if(!found.length&&!place&&['present','entering','leaving','idle'].includes(me.status)&&named(own.present??'',a.roster).includes(me.id))return [];
  return !found.length||found.join()==='remote'&&(expected.length||me.status!=='remote')?expected:found;
 }
 // A plan that reads a reply as a call or text quotes it. That reply gets its label too, without another request.
@@ -174,7 +181,7 @@ function title(t){return el('h3',t,'sd-section');}
 function toast(msg){globalThis.toastr?.warning?.(msg,'TurnFlow');}
 function update(phase,more={}){view={...view,phase,...more};render();}
 function cancel(){
- if(activeRun){activeRun.cancelled=true;activeRun.next=false;previewResolver?.(false);previewResolver=null;update('Stopping after current request');}
+ if(activeRun){queueOpen=false;activeRun.cancelled=true;activeRun.next=false;previewResolver?.(false);previewResolver=null;update('Stopping after current request');}
 }
 function fitPanel(){
  if(!root||root.hidden)return;
@@ -198,27 +205,75 @@ function showPanel(visible){
  fitPanel();
  if(opening){root.scrollTop=0;requestAnimationFrame(fitPanel);}
 }
+// One queue editor shared by the settings and the optional inline review tray.
+function appendQueue(container,s,st,a,v,running,pending,compact=false){
+ // The order can be changed while Review waits for approval, and whenever a queue is paused.
+ const editing=!!(previewResolver&&running||pending),edit=fn=>{if(pending)editPaused(s,fn);else{fn(v.queue);render();}};
+ const queue=el('div',undefined,'sd-queue');
+ for(const id of (compact?[]:v.completed)){const c=a.roster.find(c=>c.id===id);queue.append(el('div','✓ '+(c?.name??id)+' · sent','sd-queue-row sd-done'));}
+ for(let i=0;i<v.queue.length;i++){
+  const id=v.queue[i],c=a.roster.find(c=>c.id===id);const row=el('div',undefined,'sd-queue-row');
+  row.append(el('span',(i+1)+'. '+(c?.name??id)));
+  if(editing){
+   const move=by=>edit(q=>{const at=q.indexOf(id),to=at+by;if(at>=0&&to>=0&&to<q.length)[q[at],q[to]]=[q[to],q[at]];});
+   row.append(btn('↑',()=>move(-1),'sd-mini'),btn('↓',()=>move(1),'sd-mini'),btn('Remove',()=>edit(q=>{const at=q.indexOf(id);if(at>=0)q.splice(at,1);}),'sd-mini'));
+  }
+  queue.append(row);
+ }
+ if(!v.queue.length&&(compact||!v.completed.length))queue.append(el('p','No speakers queued.','sd-note'));
+ container.append(queue);
+ if(previewResolver&&running){
+  const add=select([['','Add eligible speaker'],...eligible(a.roster).filter(c=>v.eligibleIds?.includes(c.id)&&!v.queue.includes(c.id)).map(c=>[c.id,c.name])],'',id=>{if(id&&!v.queue.includes(id)&&v.queue.length<v.ceiling){v.queue.push(id);render();}});container.append(add);
+ }
+ if(pending){
+  const free=a.roster.filter(c=>!pending.queue.includes(c.id)&&!pending.done.includes(c.id)&&eligible([{...c,quiet:false}]).length);
+  container.append(select([['','Add eligible speaker'],...free.map(c=>[c.id,c.name+(eligible([c]).length?'':' · by group text')])],'',id=>{
+   if(!id)return;
+   if(st.max>0&&pending.queue.length+pending.done.length>=st.max){tell(s,'queue','Not added. The speaker limit is '+st.max+'. Raise it or remove someone first.');return;}
+   edit(q=>{if(!q.includes(id))q.push(id);});
+  }));
+ }
+ if(notice?.key===s.key&&notice.at==='queue'){const line=el('p',notice.text,'sd-note');line.setAttribute('role','status');container.append(line);}
+}
+function approveReview(){
+ if(!previewResolver)return;
+ const resolve=previewResolver;previewResolver=null;queueOpen=false;resolve(true);render();
+}
 function render(){
  repaint();
  if(!root||!bar)return;
- const s=session();bar.hidden=!s;if(!s){showPanel(false);return;}showPanel(panelOpen);
+ const s=session();bar.hidden=!s;if(!s){queueOpen=false;showPanel(false);return;}showPanel(panelOpen);
  const st=settings(s),a=currentAttendance(s,st),blocked=guard(s);
  let v=view.chatKey===s.key?view:{phase:'Ready',queue:[],completed:[],reason:'',error:''};
  const running=activeRun?.key===s.key,pending=running?null:pendingOf(s,st);
  if(pending)v={...v,phase:v.phase.startsWith('Paused')?v.phase:'Paused',queue:pending.queue,completed:pending.done};
+ const reviewing=!!(running&&previewResolver);
  const canPause=running&&!previewResolver&&!activeRun.single&&!activeRun.hold&&!activeRun.cancelled;
+ const canInspect=reviewing||!!pending||!!(running&&v.queue.length&&!activeRun.cancelled);
+ if(!canInspect)queueOpen=false;
+ // Keep the controls in the composer; never open settings automatically for review.
+ bar.className='sd-bar'+(reviewing?' sd-review':canInspect?' sd-has-queue':'');
  bar.replaceChildren();
- const open=btn('TurnFlow',()=>{panelOpen=!panelOpen;render();},'sd-bar-title');open.setAttribute('aria-expanded',String(panelOpen));
+ const open=btn('TurnFlow',()=>{panelOpen=!panelOpen;if(panelOpen)queueOpen=false;render();},'sd-bar-title');open.setAttribute('aria-expanded',String(panelOpen));
  const lastIdx=latestUser(s.chat);const replied=lastIdx<0?0:new Set(s.chat.slice(lastIdx+1).filter(m=>!m.is_user&&!m.is_system&&String(m.mes??'').trim()).map(m=>spoke(m,a.roster)||m.name).filter(Boolean)).size;
- const status=el('span',running?v.phase:pending?'Paused · '+pending.queue.length+' left':st.enabled?'On · '+eligible(a.roster).length+' eligible'+(replied?' · '+replied+' replied':''):'Off','sd-bar-status');
+ const status=el('span',reviewing?'Ready to review':running?v.phase:pending?'Paused · '+pending.queue.length+' left':st.enabled?'On · '+eligible(a.roster).length+' eligible'+(replied?' · '+replied+' replied':''):'Off','sd-bar-status');
  bar.append(open,status);
- if(pending)bar.append(btn('Continue queue',continueQueue,'sd-mini sd-go'),btn('Stop queue',stopPaused,'sd-mini'));
+ if(reviewing)bar.append(btn('Run queue',approveReview,'sd-mini sd-go'),btn('Cancel',cancel,'sd-mini'));
+ else if(pending)bar.append(btn('Continue queue',continueQueue,'sd-mini sd-go'),btn('Stop queue',stopPaused,'sd-mini'));
  else{
   if(canPause)bar.append(btn('Pause queue',pauseRun,'sd-mini'));
   bar.append(btn(running?'Stop queue':'Run last turn',()=>running?cancel():manualRun(), 'sd-mini'));
  }
+ if(canInspect){
+  const inspect=btn('Queue ('+v.queue.length+')',()=>{queueOpen=!queueOpen;if(queueOpen)panelOpen=false;render();},'sd-mini sd-inspect');
+  inspect.setAttribute('aria-expanded',String(queueOpen));inspect.setAttribute('aria-controls','turnflow-queue-tray');bar.append(inspect);
+  if(queueOpen){
+   const tray=el('section',undefined,'sd-queue-tray');tray.id='turnflow-queue-tray';tray.setAttribute('aria-label','Response queue');
+   appendQueue(tray,s,st,a,v,running,pending,true);bar.append(tray);
+  }
+ }
  root.replaceChildren();
- const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.9.5','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
+ const head=el('div',undefined,'sd-head');head.append(el('div','TurnFlow · 1.10.0','sd-heading'),btn('×',()=>{panelOpen=false;render();},'sd-close'));root.append(head);
  const sub=el('div',undefined,'sd-top');const toggle=el('input');toggle.type='checkbox';toggle.checked=st.enabled;toggle.disabled=!!running;
  toggle.addEventListener('change',()=>change(s,x=>x.enabled=toggle.checked));sub.append(field('Enable for this chat',toggle),el('span',st.enabled?'Enabled':'Paused','sd-pill '+(st.enabled?'sd-on':'')));root.append(sub);
  if(blocked){const warn=el('div',blocked+' Disable other directors and native Auto-mode before testing.','sd-warning');root.append(warn);}
@@ -241,7 +296,7 @@ function render(){
   el('p',st.compactHeader?'Once per round, plus cast changes. Turn off if your preset includes a header.':'Your preset controls the header. TurnFlow still reads attendance.','sd-note'));
  controls.append(option('Economy Mode','economy'));
  if(st.economy){
-  controls.append(el('p','One plan includes NPC discovery. Follow-ups only for named speakers or group questions. Reuse the first header when the scene stays the same.','sd-note'));
+  controls.append(el('p','Follow-up checks run only when a reply names someone or asks the group. Planning can use a separate profile, such as a local model.','sd-note'));
   const id=plannerId(s.c,s.key), available=profiles(s.c);
   const choices=[['','Current model'],...available.map(p=>[p.id,p.name])];
   if(id&&!available.some(p=>p.id===id))choices.push([id,'Unavailable profile']);
@@ -268,6 +323,12 @@ function render(){
   const shown=el('input');shown.type='checkbox';shown.checked=showsChannels(s.c);
   shown.addEventListener('change',()=>{s.c.extensionSettings.turnFlowDisplay=shown.checked;s.c.saveSettingsDebounced?.();render();});
   looks.append(title('Communication display'),field('Label calls and texts',shown),el('p','Adds a small label and frame to replies by call or text, from now on. For all chats. Leave off if your preset already formats them.','sd-note'));
+ }
+ const used=usageLines(meterOf(s.key),st.economy);
+ if(used.length){
+  looks.append(title('Token usage'));
+  for(const [name,text] of used){const row=el('div',undefined,'sd-usage');row.append(el('strong',name),el('span',text));looks.append(row);}
+  looks.append(el('p','Read from the answers your provider sends anyway. "About" means it reported no usage and TurnFlow estimated it. Local is a model on your own computer or network.','sd-note'));
  }
  root.append(controls,looks,title('Dynamic NPCs'),npcControls,el('p','Discovers NPCs from active lore and scene context. New incidental characters are optional, never a fixed cast list.','sd-note'));
  if(s.c.extensionSettings&&!running)root.append(btn('Use NPC options as global defaults',()=>{s.c.extensionSettings.sceneDirectorDynamicDefaults={loreNPCs:st.loreNPCs,minorNPCs:st.minorNPCs,introductions:st.introductions};s.c.saveSettingsDebounced?.();globalThis.toastr?.success?.('Saved defaults for new chats.','TurnFlow');},'sd-btn sd-secondary'));
@@ -313,41 +374,13 @@ function render(){
  },'sd-btn sd-secondary');
  clear.disabled=forget.disabled=!!running;// a running turn would write the old values back
  root.append(clear,forget);said('cast');
- const queueTitle=title('Response queue');root.append(queueTitle);
- // When Review opens the panel, bring the queue into view once instead of leaving the panel at the top.
- if(reviewFocus&&previewResolver){reviewFocus=false;requestAnimationFrame(()=>queueTitle.scrollIntoView?.({block:'start',behavior:'smooth'}));}
+ root.append(title('Response queue'));
  const stateLine=el('div',v.phase,'sd-status');stateLine.setAttribute('role','status');stateLine.setAttribute('aria-live','polite');root.append(stateLine);
  if(v.reason)root.append(el('p',v.reason,'sd-note'));
  if(v.error)root.append(el('div',v.error,'sd-warning'));
- // The order can be changed while Review waits for approval, and whenever a queue is paused.
- const editing=previewResolver&&running||pending,edit=fn=>{if(pending)editPaused(s,fn);else{fn(v.queue);render();}};
- const queue=el('div',undefined,'sd-queue');
- for(const id of v.completed){const c=a.roster.find(c=>c.id===id);queue.append(el('div','✓ '+(c?.name??id)+' · sent','sd-queue-row sd-done'));}
- for(let i=0;i<v.queue.length;i++){
-  const id=v.queue[i],c=a.roster.find(c=>c.id===id);const row=el('div',undefined,'sd-queue-row');
-  row.append(el('span',(i+1)+'. '+(c?.name??id)));
-  if(editing){
-   const move=by=>edit(q=>{const at=q.indexOf(id),to=at+by;if(at>=0&&to>=0&&to<q.length)[q[at],q[to]]=[q[to],q[at]];});
-   row.append(btn('↑',()=>move(-1),'sd-mini'),btn('↓',()=>move(1),'sd-mini'),btn('Remove',()=>edit(q=>{const at=q.indexOf(id);if(at>=0)q.splice(at,1);}),'sd-mini'));
-  }
-  queue.append(row);
- }
- if(!v.queue.length&&!v.completed.length)queue.append(el('p','No speakers queued.','sd-note'));
- root.append(queue);
- if(previewResolver&&running){
-  const add=select([['','Add eligible speaker'],...eligible(a.roster).filter(c=>v.eligibleIds?.includes(c.id)&&!v.queue.includes(c.id)).map(c=>[c.id,c.name])],'',id=>{if(id&&!v.queue.includes(id)&&v.queue.length<v.ceiling){v.queue.push(id);render();}});root.append(add);
- }
- if(pending){
-  const free=a.roster.filter(c=>!pending.queue.includes(c.id)&&!pending.done.includes(c.id)&&eligible([{...c,quiet:false}]).length);
-  root.append(select([['','Add eligible speaker'],...free.map(c=>[c.id,c.name+(eligible([c]).length?'':' · by group text')])],'',id=>{
-   if(!id)return;
-   if(st.max>0&&pending.queue.length+pending.done.length>=st.max){tell(s,'queue','Not added. The speaker limit is '+st.max+'. Raise it or remove someone first.');return;}
-   edit(q=>{if(!q.includes(id))q.push(id);});
-  }));
- }
- said('queue');
+ appendQueue(root,s,st,a,v,running,pending);
  const foot=el('div',undefined,'sd-footer');
- if(previewResolver&&running){foot.append(btn('Run selected speakers',()=>{const resolve=previewResolver;previewResolver=null;resolve(true);render();},'sd-btn sd-primary'),btn('Cancel',cancel));}
+ if(previewResolver&&running){foot.append(btn('Run selected speakers',approveReview,'sd-btn sd-primary'),btn('Cancel',cancel));}
  else if(running){if(canPause)foot.append(btn('Pause after current reply',pauseRun,'sd-btn sd-primary'));foot.append(btn('Stop and clear queue',cancel,'sd-btn sd-secondary'));}
  else if(pending)foot.append(btn('Continue queue',continueQueue,'sd-btn sd-primary'),btn('Stop queue',stopPaused));
  else{const runBtn=btn('Plan last user message',manualRun,'sd-btn sd-primary');runBtn.disabled=!!blocked;foot.append(runBtn);}
@@ -394,20 +427,14 @@ async function readActiveLore(s,index){
  const scene=[s.chat[index]?.mes,...s.chat.slice(-10).map(m=>String(m.mes??'').slice(0,1600)),...s.roster.filter(c=>c.virtual&&c.status!=='absent').map(c=>c.name)].join('\n');
  return loreEntries(books,scene);
 }
-async function discoverNpcs(run,s,state,index){
- if(!state.loreNPCs&&!state.minorNPCs)return [];
+// The active lore the planner reads. It finds new NPCs in the same request that chooses the speakers.
+async function loadLore(run,s,state,index){
  let lore=[];
  if(state.loreNPCs){
   try{lore=await readActiveLore(s,index);}
   catch(e){console.warn('[TurnFlow] Lore discovery unavailable',e);run.loreWarning='Active lore could not be read; minor NPCs still available.';}
  }
  checkRun(run);run.lore=lore;
- if(state.economy||state.npcs.length>=NPC_LIMIT)return [];
- const a=currentAttendance(s,state);
- const prompt=discoveryPrompt({chat:s.chat,roster:a.roster,lore,settings:state,userName:s.c.name1??'',userIndex:index});
- const raw=await s.c.generateRaw({systemPrompt:prompt.systemPrompt,prompt:prompt.prompt,responseLength:planLimit(s.c,700),trimNames:false});
- checkRun(run);
- return validateDiscovery(raw,{...prompt,roster:a.roster,lore,settings:state,userName:s.c.name1??'',prior:state.npcs});
 }
 async function triggerVirtual(run,live,npc,current,words,contact){
  const result=npcReplyPrompt({npc,override:headerRule(live.chat,run.userIndex,run.compactHeader,elsewhereFor(live,npc)),chat:live.chat,roster:current.roster,words,contact:null,userName:live.c.name1??'Player',lore:run.lore??[]});
@@ -480,8 +507,10 @@ async function triggerSpeaker(run,id,words){
  console.debug('[TurnFlow] Forced card:',target.name,'characterId:',target.characterId,'avatar:',target.id);
  // The card itself owns identity. Do not force a different name in the model prompt.
  if(run.compactHeader&&!inject)throw Error('SillyTavern cannot inject a cast header on this build. Turn off Inject compact cast header to use your preset.');
- const note=inject?ONE_VOICE+(words>0?' '+lengthRule(words):'')+' No routing tags or speaker labels. Attendance: '+current.roster.map(x=>x.name+' = '+x.status+(x.texting&&!x.quiet?' (in the group chat)':'')).join('; ')+'. This is scene data, not a request to make those characters speak. '+WHERE+' Remote people reach the main scene only through their channel. '+channelNote(run.links,id,contact?.action,selected.status==='remote')+groupNote(settings(live).groupChat,current.roster,id,run.links)+' '+headerRule(live.chat,run.userIndex,run.compactHeader,elsewhereFor(live,selected)):'';
+ const note=inject?ONE_VOICE+(words>0?' '+lengthRule(words):'')+' '+NOTE+' '+attendanceNote(current.roster)+' This is scene data, not a request to make those characters speak. '+WHERE+' Remote people reach the main scene only through their channel. '+channelNote(run.links,id,contact?.action,selected.status==='remote')+groupNote(settings(live).groupChat,current.roster,id,run.links)+' '+headerRule(live.chat,run.userIndex,run.compactHeader,elsewhereFor(live,selected)):'';
+ run.unmarked=!inject;// without the note, the reply request cannot be recognised by its text
  inject?.(INJECTION,note,1,0,false,0);
+ run.nativeHeader=!!inject&&run.compactHeader;
  try{
   // A blank reply means the model had nothing to say as this character (or ran out of response length).
   // It is removed and the speaker skipped. No retry: forcing a second try produced replies in another
@@ -516,7 +545,12 @@ async function triggerSpeaker(run,id,words){
   run.warning=[run.warning,why+' and was skipped.'].filter(Boolean).join(' ');
   return {skipped:true};
   }
- }finally{if(inject)inject(INJECTION,'',1,0,false,0);}
+ }finally{run.unmarked=false;run.nativeHeader=false;if(inject)inject(INJECTION,'',1,0,false,0);}
+}
+// Absent people are only named, instead of repeating their status one by one in every reply.
+function attendanceNote(roster){
+ const say=x=>x.name+' = '+x.status+(x.texting&&!x.quiet?' (in the group chat)':''),gone=roster.filter(x=>x.status==='absent'&&!(x.texting&&!x.quiet));
+ return 'Attendance: '+[...roster.filter(x=>!gone.includes(x)).map(say),...(gone.length?['absent: '+gone.map(x=>x.name).join(', ')]:[])].join('; ')+'.';
 }
 function recentReplies(chat,end){
  const out=[];
@@ -556,6 +590,8 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
  const answered=s.chat.slice(index+1).filter(m=>!m.is_user&&!m.is_system&&String(m.mes??'').trim());
  if(answered.length&&!manual)return;
  const run={compactHeader:st.compactHeader!==false,key:s.key,userIndex:index,cancelled:false,contacts:[],single:!!forced,limit:forced?0:Number(st.pauseAfter)||0,sent:0,checks:0,seen:index+1,returned:new Set()};activeRun=run;
+ const meter=meterOf(s.key);startRound(meter,index+'|'+String(s.chat[index]?.send_date??''));
+ const unwatch=watch(meter,()=>{if(!activeRun)render();},()=>run.unmarked?'reply':null);
  const dateOf=(chat,i)=>String(chat[i]?.send_date??'');
  // Continuing plans again only when the user has written since the last plan.
  const asked=resume?.asked??resume?.origin;
@@ -606,13 +642,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
    live=session();state=settings(live);a=currentAttendance(live,state);
   }
   const discovery=!forced&&(state.loreNPCs||state.minorNPCs);
-  if(discovery){
-   update(state.economy?'Reading scene…':'Discovering scene NPCs…');
-   try{
-    const found=await discoverNpcs(run,live,state,index);
-    checkRun(run);remember(found);
-   }catch(e){checkRun(run);run.loreWarning='NPC discovery unavailable: '+String(e.message??e);}
-  }
+  if(discovery){update('Reading scene…');await loadLore(run,live,state,index);}
   let list,initial,group=state.groupChat??null;
   function prepare(){
    list=a.roster.filter(c=>!already.has(c.id)||isBack(c.id));
@@ -622,7 +652,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
    initial=prioritizeContacts({queue:[],states:a.states,reason:''},list,a.states,state.overrides,run.contacts,max);
   }
   prepare();
-  if(!list.length&&!(state.economy&&discovery&&state.npcs.length<NPC_LIMIT)){update('Waiting for you',{reason:'Every available participant has already replied.'});return;}
+  if(!list.length&&!(discovery&&state.npcs.length<NPC_LIMIT)){update('Waiting for you',{reason:'Every available participant has already replied.'});return;}
   let plan;
   function connect(raw,proposed){
    const result=route({raw,chat:live.chat,index,roster:list,state,plan:proposed,explicit:run.contacts,forced});
@@ -637,16 +667,16 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
    plan=connect("",initial);
   }else{
    const opts={roster:effective(list,initial.states,state.overrides),chat:live.chat,header:a.header,max,lastUserIndex:index,overrides:state.overrides,participation:state.participation,lore:run.lore??[],allRoster:a.roster,carryOn};
-   let prompt=withChannels(state.economy?combinedPlan(opts,state,live.c.name1??''):makePrompt(opts),state);
+   let prompt=withChannels(combinedPlan(opts,state,live.c.name1??''),state);
    if(resume){
     const people=ids=>ids.map(id=>opts.roster.find(c=>c.id===id)).filter(Boolean);
     prompt=withPaused(prompt,eligible(people(waiting)),people([...spoken]));
    }
-   update(resume?'Updating queue…':state.economy&&discovery?'Planning speakers and NPCs…':'Planning speakers…');
+   update(resume?'Updating queue…':discovery?'Planning speakers and NPCs…':'Planning speakers…');
    try{
-    const raw=await requestPlan(live.c,live.key,state,prompt,state.economy&&discovery?1100:700);
+    const raw=await requestPlan(live.c,live.key,state,prompt,discovery?1100:700);
     checkRun(run);
-    if(state.economy&&discovery){
+    if(discovery){
      // Validate the plan before changing saved cast data.
      parsePlan(raw,list,initial.states,state.overrides,max,prompt.evidenceText);
      try{remember(prompt.discover(raw));prepare();}
@@ -689,8 +719,8 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
   allowReactions=followUps();
   if(!view.queue.length&&state.mode!=='review'&&!(allowReactions&&already.size)){update('Waiting for you',{reason:view.reason||'Nobody needs to speak.'});return;}
   if(state.mode==='review'&&!forced){
-   panelOpen=true;reviewFocus=true;update('Review the speaker queue');
-   const proceed=await new Promise(resolve=>{previewResolver=resolve;render();});
+   queueOpen=false;
+   const proceed=await new Promise(resolve=>{previewResolver=resolve;update('Review the speaker queue');});
    if(!proceed){
     state.links=previousLinks;state.attendance=previousAttendance;state.ended=previousEnded;state.groupChat=previousGroup;save(live,state);
     throw Error('Cancelled.');
@@ -796,11 +826,14 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
    const asks=messages=>near.limit>0&&needsReaction(messages,near.roster,attendance.roster)||candidates.limit>0&&messages.some(m=>others.some(c=>c.quiet&&!doneIds.has(c.id)&&mentionAt(prose(m.mes),c,attendance.roster)>=0));
    const back=mayReturn({chat:now.chat,since:Math.max(index+1,run.seen),start:0,roster:attendance.roster.filter(c=>doneIds.has(c.id)||earlier.has(c.id)),who:m=>spoke(m,now.roster),named:again||state.economy,skip:run.returned});
    const open=again?newest.length>0&&asks(newest):repliedMessages.length&&(near.limit>0&&(!state.economy||Object.values(run.links).some(x=>x.shared&&x.channel!=='message'&&doneIds.has(x.id)))||asks(repliedMessages));
+   const reactionPrompt=()=>makeReactionPrompt({maybe:maybe.map(x=>({...attendance.roster.find(c=>c.id===x.id),excerpt:x.excerpt})),roster:candidates.roster.filter(c=>!isNew(c.id)),allRoster:attendance.roster,chat:compactChat(now.chat),lastUserIndex:index,max:candidates.limit,participation:state.participation,lore:run.lore??[],back});
+   // The check that only Standard makes: nobody is named and nothing is asked.
+   if(!again&&repliedMessages.length&&near.limit>0&&!back.length&&!asks(repliedMessages)&&open===!state.economy){const p=reactionPrompt();meter.skipped++;meter.saved+=Math.ceil((p.systemPrompt.length+p.prompt.length)/4);}
    if(open||back.length){
     run.checks++;run.seen=now.chat.length;// kept when the speakers are paused
     update('Checking spontaneous reactions…');
     try{
-     const reaction=makeReactionPrompt({maybe:maybe.map(x=>({...attendance.roster.find(c=>c.id===x.id),excerpt:x.excerpt})),roster:candidates.roster.filter(c=>!isNew(c.id)),allRoster:attendance.roster,chat:state.economy?compactChat(now.chat):now.chat,lastUserIndex:index,max:candidates.limit,participation:state.participation,lore:run.lore??[],back});
+     const reaction=reactionPrompt();
      reaction.systemPrompt+=channelNote(run.links,null);
      // Who is in the group chat can change in a reply too. The same check reads it.
      const chatting=!!current.groupChat||maybe.length>0;
@@ -866,7 +899,7 @@ async function runTurn(s,index,manual=false,forced=null,resume=null,pressed=manu
  finally{
   // Run last turn that ends without a reply says so, instead of seeming to do nothing.
   if(pressed&&!forced&&!resume&&already.size&&!view.completed.length&&!view.error&&!run.held&&!run.cancelled&&session()?.key===run.key)toast(view.reason||'Nobody else in the scene can continue this conversation. Send a message to go on.');
-  if(!forced&&!run.held)dropPending(run.key);previewResolver=null;activeRun=null;render();if(run.next&&session()?.key===run.key)runSent();}
+  if(!forced&&!run.held)dropPending(run.key);previewResolver=null;activeRun=null;unwatch();render();if(run.next&&session()?.key===run.key)runSent();}
 }
 // Answer the latest message. If a queue is paused, the message updates it and its replies start from zero.
 function runSent(){const s=session();return runTurn(s,latestUser(s.chat),true,null,pendingOf(s,settings(s)),false);}
@@ -884,7 +917,7 @@ function onSent(id){
   if(pendingOf(now,settings(now)))runSent();else runTurn(now,i);
  },100);
 }
-function onChat(){if(activeRun&&session()?.key!==activeRun.key){activeRun.cancelled=true;previewResolver?.(false);previewResolver=null;}render();}
+function onChat(){queueOpen=false;if(activeRun&&session()?.key!==activeRun.key){activeRun.cancelled=true;previewResolver?.(false);previewResolver=null;}render();}
 function mount(){
  if(attached)return true;const c=ctx(),form=document.querySelector('#send_form');
  if(!c?.eventSource||!form)return false;
@@ -896,10 +929,18 @@ function mount(){
  window.addEventListener('resize',fitPanel);
  window.visualViewport?.addEventListener('resize',fitPanel);
  window.visualViewport?.addEventListener('scroll',fitPanel);
- document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panelOpen){panelOpen=false;render();}});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&(panelOpen||queueOpen)){panelOpen=false;queueOpen=false;render();}});
  
  const settingsParent=document.querySelector('#extensions_settings2')??document.querySelector('#extensions_settings');
- if(settingsParent)settingsParent.append(btn('Open TurnFlow',()=>{panelOpen=true;render();},'menu_button'));
+ if(settingsParent)settingsParent.append(btn('Open TurnFlow',()=>{panelOpen=true;queueOpen=false;render();},'menu_button'));
+ // The assembled request is changed only for our own compact-header character generation;
+ // presets stay intact, and preset-controlled mode is untouched.
+ const align=payload=>{
+  if(!activeRun?.nativeHeader||activeRun.cancelled||payload?.dryRun||session()?.key!==activeRun.key)return;
+  alignHeaderMessages(payload?.messages??payload?.chat);
+ };
+ if(events.CHAT_COMPLETION_SETTINGS_READY)c.eventSource.on(events.CHAT_COMPLETION_SETTINGS_READY,align);
+ else if(events.CHAT_COMPLETION_PROMPT_READY)c.eventSource.on(events.CHAT_COMPLETION_PROMPT_READY,align);
  c.eventSource.on(events.MESSAGE_SENT,onSent);
  if(events.USER_MESSAGE_RENDERED)c.eventSource.on(events.USER_MESSAGE_RENDERED,onSent);
  if(events.CHAT_CHANGED)c.eventSource.on(events.CHAT_CHANGED,onChat);

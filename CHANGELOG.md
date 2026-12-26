@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.10.0
+
+- Review mode now waits in the chat bar instead of automatically opening settings. Approve or cancel directly; open Queue to inspect, reorder, remove or add speakers. The same compact tray works for paused and running queues. Settings remain available manually.
+
+## 1.9.9
+
+- Treat equivalent grouped/individual Cast status lists as the same attendance; keep genuine changes.
+- When compact header is enabled, align identifiable seven-field preset formatting instructions in outgoing Chat Completion requests, not saved presets. Other instructions and preset-controlled mode remain unchanged.
+
+## 1.9.8 (December 26, 2026)
+
+### Fixed
+- Parse a preset’s actual attendance list when its header also uses “Present” for the clock.
+- Restore the complete compact header instructions for later speakers; keep the inner-monologue guidance.
+- A newly confirmed arrival in the main scene clears a stale private-text connection, including within a round. A genuinely new text to a person already present is not cleared by that rule. The display no longer keeps the previous channel label when the finished header confirms physical presence and no active channel.
+
+## 1.9.7 (December 26, 2026)
+
+### Changed
+- Explicitly supports private thoughts, unspoken feelings and silent character turns using the preset’s existing narrative format. Dialogue is optional. Adaptive length and speaker selection are unchanged.
+- After the first scene header in a round, use a shorter header instruction instead of repeating the full compact header template. Meaningful scene changes still permit an updated header.
+
+### Fixed
+- Cardless NPC prompts now resolve every character-name placeholder.
+
+## 1.9.6 (December 25, 2026)
+
+### Changed
+- **Standard Mode finds NPCs in the same request that plans the speakers**, as Economy Mode does. That is one request fewer per turn.
+- **Follow-up checks no longer repeat the replies** in a second list, and send only lore the current messages mention.
+- **Absent characters get a short profile while the story involves them** (named in the last 30 messages, in the header, or on the card of someone in the scene). Other absent characters are listed by name. People on a call or in the group chat keep their full profile.
+- Empty profile fields and duplicate cast entries are left out. The reply note names absent people once instead of giving each a status.
+
+### Added
+- **Token usage** in the panel: requests, input, cached and uncached input, output, thinking, planning and replies, local and online. It reads the usage your provider already sends. Estimates are marked "about". No extra requests.
+
 ## 1.9.5 (December 24, 2026)
 
 ### Fixed
